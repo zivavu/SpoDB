@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { parseLocal } from './uri.mjs';
 
+const API = 'https://api.spotify.com';
 const REDIRECT = 'http://127.0.0.1:8888/callback';
 
 export const READ = ['playlist-read-private'];
@@ -15,27 +16,57 @@ export function playlistId(input) {
   return m[1];
 }
 
-export async function fetchPlaylistRows(token, id, fetchImpl = fetch) {
-  const rows = [];
-  let url = `https://api.spotify.com/v1/playlists/${id}/items?limit=100`;
+async function request(token, url, fetchImpl = fetch, options = {}) {
+  // The token must only ever go to Spotify, whatever "next" says.
+  if (new URL(url).origin !== API) throw new Error(`Unexpected next-page host: ${url}`);
+  const res = await fetchImpl(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
+  if (!res.ok) {
+    const retry = res.headers?.get?.('retry-after');
+    throw new Error(`Spotify API ${res.status}${retry ? ` (retry after ${retry}s)` : ''}: ${await res.text()}`);
+  }
+  return res.json();
+}
+
+/**
+ * The whole playlist. `uris` has one entry per item, so its indexes are playlist
+ * positions; `rows` has only the local files, each with its position.
+ */
+export async function fetchPlaylist(token, id, fetchImpl = fetch) {
+  const uris = [], rows = [];
+  let url = `${API}/v1/playlists/${id}/items?limit=100`;
   while (url) {
-    // The token must only ever go to Spotify, whatever "next" says.
-    if (new URL(url).origin !== 'https://api.spotify.com') throw new Error(`Unexpected next-page host: ${url}`);
-    const res = await fetchImpl(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) {
-      const retry = res.headers?.get?.('retry-after');
-      throw new Error(`Spotify API ${res.status}${retry ? ` (retry after ${retry}s)` : ''}: ${await res.text()}`);
-    }
-    const page = await res.json();
+    const page = await request(token, url, fetchImpl);
     for (const entry of page.items) {
       const item = entry.item ?? entry.track;
-      if (!item?.uri) continue;
-      const row = parseLocal(item.uri);
-      if (row) rows.push({ ...row, apiName: item.name });
+      const position = uris.push(item?.uri ?? null) - 1;
+      const row = item?.uri && parseLocal(item.uri);
+      if (row) rows.push({ ...row, apiName: item.name, position });
     }
     url = page.next;
   }
-  return rows;
+  return { uris, rows };
+}
+
+export const fetchPlaylistRows = async (...args) => (await fetchPlaylist(...args)).rows;
+
+/** The playlist together with the version it was read at. */
+export async function fetchVersion(token, id, fetchImpl = fetch) {
+  const version = async () => (await request(token, `${API}/v1/playlists/${id}?fields=snapshot_id`, fetchImpl)).snapshot_id;
+  for (let i = 0; i < 3; i++) {
+    const snapshot = await version();
+    const playlist = await fetchPlaylist(token, id, fetchImpl);
+    if (snapshot && await version() === snapshot) return { ...playlist, snapshot };
+  }
+  throw new Error('The playlist kept changing while it was being read. Try again later.');
+}
+
+/** Spotify's docs say local files are removed "by positions" but do not show the body. */
+export function removePositions(token, id, positions, snapshot, fetchImpl = fetch) {
+  return request(token, `${API}/v1/playlists/${id}/items`, fetchImpl, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ positions, snapshot_id: snapshot }),
+  });
 }
 
 /**
