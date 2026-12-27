@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>This website is a playlist</title>
+<meta name="description" content="A website stored in a Spotify playlist, as songs that don't exist.">
+<style>
+  :root { --ground: #2b3fc4; --card: #fbf6fa; --ink: #15173d; --soft: #565a85; --line: #d9d3e4; --mustard: #f4b81c; --coral: #ee5230; }
+  * { box-sizing: border-box; margin: 0; }
+  body {
+    background: var(--ground); color: var(--ink); padding: clamp(0.75rem, 4vw, 4rem);
+    font: 1.125rem/1.5 Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif;
+  }
+  .card { display: grid; grid-template-columns: 5.5rem 1fr; max-width: 68rem; margin: auto; background: var(--card); border-radius: 3px; overflow: hidden; }
+  .spine { display: flex; align-items: center; justify-content: space-between; writing-mode: vertical-rl; transform: rotate(180deg); padding: 1.75rem 0; border-left: 2px dashed var(--line); }
+  .spine span { font-size: 1.75rem; font-weight: 700; font-stretch: 75%; line-height: 1; padding-inline: 1.9rem; }
+  .spine i { width: 100%; height: 9rem; background: linear-gradient(90deg, var(--ink) 0 33.4%, var(--coral) 0 66.7%, var(--mustard) 0); }
+  header { padding: clamp(1.5rem, 5vw, 3.5rem) clamp(1.25rem, 5vw, 3.5rem) 0; }
+  h1 { font-size: clamp(3rem, 10.5vw, 8rem); line-height: 0.86; font-weight: 700; font-stretch: 75%; letter-spacing: -0.02em; max-width: 9ch; text-wrap: balance; }
+  header p { margin-top: 1.5rem; max-width: 34ch; font-size: 1.375rem; line-height: 1.35; }
+  .stripes { height: 3.75rem; margin-top: 2.5rem; background: linear-gradient(var(--mustard) 0 33.4%, var(--coral) 0 66.7%, var(--ink) 0); }
+  .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3rem; padding: 2rem clamp(1.25rem, 5vw, 3.5rem) 0; }
+  h2 { font-size: 1.75rem; font-weight: 700; font-stretch: 75%; line-height: 1.2; }
+  .sides ol { list-style: none; padding: 0; margin-top: 0.5rem; }
+  .sides li { display: grid; grid-template-columns: 2.25rem minmax(0, 1fr) auto; gap: 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .sides li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sides b, .sides time { font-weight: 400; color: var(--soft); }
+  .note { grid-column: 1 / -1; color: var(--soft); }
+  .how { padding: 3rem clamp(1.25rem, 5vw, 3.5rem) clamp(1.5rem, 5vw, 3.5rem); }
+  .how ol { padding-left: 1.25em; margin: 0.75rem 0 1.5rem; max-width: 58ch; }
+  .how li { margin-bottom: 0.5rem; }
+  a { color: var(--ground); text-underline-offset: 0.2em; }
+  a:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; }
+  @media (max-width: 46rem) {
+    .card { grid-template-columns: 1fr; }
+    .spine { display: none; }
+    .sides { grid-template-columns: 1fr; gap: 1.75rem; }
+  }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="spine" aria-hidden="true"><i></i><span>This website is a playlist</span></div>
+  <main>
+    <header>
+      <h1>This website is a playlist</h1>
+      <p id="intro">Spotify stores this page as a list of songs that don't exist.</p>
+    </header>
+    <div class="stripes"></div>
+    <section class="sides" id="sides"><p class="note">Loading the track list</p></section>
+    <section class="how">
+      <h2>How it gets here</h2>
+      <ol>
+        <li>The page is compressed and cut into pieces of up to 200 bytes.</li>
+        <li>Each piece becomes the title of a made-up local file, pasted into a Spotify playlist.</li>
+        <li>A small server reads the titles back and puts the page together.</li>
+      </ol>
+      <p><a href="https://github.com/zivavu/SpoDB">Get the code for SpoDB</a></p>
+    </section>
+  </main>
+</div>
+<script>
+  const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text ?? '' });
+  const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const sides = document.getElementById('sides');
+  fetch('/_spodb.json?path=/index.html').then((r) => (r.ok ? r.json() : Promise.reject())).then(({ tracks }) => {
+    document.getElementById('intro').textContent = `Spotify stores this page as ${tracks.length} songs that don't exist. Here they are.`;
+    const half = Math.ceil(tracks.length / 2);
+    sides.replaceChildren(...[['Side A', 0, half], ['Side B', half, tracks.length]].map(([name, from, to]) => {
+      const side = el('div'), list = el('ol');
+      tracks.slice(from, to).forEach((t, i) => {
+        const row = el('li');
+        row.append(el('b', from + i + 1), el('span', t.title), el('time', clock(t.seconds)));
+        list.append(row);
+      });
+      side.append(el('h2', name), list);
+      return side;
+    }));
+  }).catch(() => { sides.firstElementChild.textContent = 'The track list did not load. Reload the page to try again.'; });
+</script>
+</body>
+</html>
