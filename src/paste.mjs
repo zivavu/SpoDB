@@ -47,14 +47,15 @@ export function pasteWriter({
   };
 
   return async (rows, landed) => {
-    clip.write(rows.map(toUri).join('\n'));
+    clip.write(rows.map((r) => (typeof r === 'string' ? r : toUri(r))).join('\n'));
     if (!manual) {
       const outcome = paste(id);
-      if (outcome === 'sent' && await confirm(landed, autoTimeout)) return true;
+      if (outcome === 'sent' && await confirm(landed, autoTimeout + rows.length * 10)) return true;
       log(outcome === 'sent' ? 'The automatic paste has not shown up.' : `Could not paste automatically (${outcome}).`);
     }
     // Pasting again after a slow automatic paste is safe: repeats are ignored.
-    log('The rows are on your clipboard: click inside the playlist in Spotify and press Ctrl+V. Waiting...');
+    log('The rows are on your clipboard. Close any open question in Spotify, click inside the playlist and press Ctrl+V.');
+    log('If Spotify says some are already added, choose "Add new ones". Waiting...');
     return confirm(landed, manualTimeout);
   };
 }
