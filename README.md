@@ -44,7 +44,7 @@ Then serve them from the playlist at <http://127.0.0.1:3000>:
 node src/site.mjs serve "https://open.spotify.com/playlist/..."
 ```
 
-The server only needs read access. It keeps the site in memory, so visitors never wait for Spotify, checks for a new version every 30 seconds, and keeps serving the last copy if Spotify is unreachable. Set `PORT` and `HOST` to listen elsewhere. A page can fetch `/_spodb.json?path=/index.html` to list the rows it is stored in.
+The server only needs read access. It keeps no copy of the site: every request reads the whole playlist from Spotify, so a published change shows on the next reload. It also means each visit costs at least one API request per file, plus one more for every further 100 playlist rows. When Spotify limits the rate or fails, visitors get a 503 page until it answers again. Set `PORT` and `HOST` to listen elsewhere. A page can fetch `/_spodb.json?path=/index.html` to list the rows it is stored in.
 
 Files are compressed first and can take up to about 145 KB each after that. Deleting a file from the folder removes it from the site on the next publish.
 

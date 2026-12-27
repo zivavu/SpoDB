@@ -1,8 +1,8 @@
 import { SpoDB } from './db.mjs';
 import { pasteWriter } from './paste.mjs';
-import { READ, READ_WRITE, fetchPlaylistRows, fetchSnapshot, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
+import { READ, READ_WRITE, fetchPlaylistRows, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
 
-/** Signs in and loads the database in a playlist. */
+/** Signs in and loads the database in a playlist. `open()` reads it afresh, sharing nothing. */
 export async function connect(target, { manual = false, readOnly = false, log = console.log } = {}) {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   if (!clientId) throw new Error('Set SPOTIFY_CLIENT_ID first (see README.md).');
@@ -16,6 +16,6 @@ export async function connect(target, { manual = false, readOnly = false, log = 
       removeAt: async (positions, snapshot) => removePositions(await token(), id, positions, snapshot),
     });
   }
-  const db = await new SpoDB(store).refresh();
-  return { id, db, snapshot: async () => fetchSnapshot(await token(), id) };
+  const open = () => new SpoDB(store).refresh();
+  return { id, db: await open(), open };
 }

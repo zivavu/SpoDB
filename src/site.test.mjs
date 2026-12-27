@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { brotliDecompressSync } from 'node:zlib';
 import { SpoDB } from './db.mjs';
-import { loadSite, memoryStore, publish, readFolder, respond, watch } from './site.mjs';
+import { liveReader, loadSite, memoryStore, publish, readFolder, respond } from './site.mjs';
 
 const FILES = [
   ['/index.html', Buffer.from('<h1>Zażółć 🎵</h1>')], ['/about.html', Buffer.from('about')],
@@ -16,7 +16,8 @@ const FILES = [
 
 /** Raw requests: fetch would tidy up odd paths and hide encodings. */
 async function serve(site, run) {
-  const server = createServer((req, res) => respond(site, req, res));
+  const read = typeof site === 'function' ? site : async () => ({ site });
+  const server = createServer((req, res) => respond(read, req, res));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const get = (path, { method = 'GET', headers = {} } = {}) => new Promise((resolve, reject) => {
     request({ port: server.address().port, host: '127.0.0.1', path, method, headers }, (res) => {
@@ -33,7 +34,7 @@ test('publish stores every byte, then only what changed', async () => {
   assert.equal(first.updated.length, 5);
   assert.equal(first.rows, db.stats().liveRows);
   const site = loadSite(db);
-  for (const [path, bytes] of FILES) assert.deepEqual(site.get(path).bytes, bytes, path);
+  for (const [path, bytes] of FILES) assert.deepEqual(site.get(path).bytes(), bytes, path);
   assert.deepEqual(await publish(db, FILES), { updated: [], removed: [], rows: 0 });
 
   await db.put('unrelated', 1);
@@ -98,24 +99,57 @@ test('folders are read recursively without dotfiles', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('the watcher reloads on change only, and survives outages', async () => {
+test('every request reads the playlist, and changes show at once', async () => {
   const db = new SpoDB(memoryStore());
   await publish(db, FILES);
-  let version = 'v1', down = false, checks = 0;
-  const updates = [], logs = [];
-  const stop = watch({
-    db, every: 2, slowest: 4, log: (m) => logs.push(m), update: (s) => updates.push(s.get('/index.html').bytes.toString()),
-    snapshot: async () => { checks++; if (down) throw new Error('offline'); return version; },
+  let reads = 0;
+  const logs = [];
+  await serve(liveReader(async () => { reads++; return db.refresh(); }, (m) => logs.push(m)), async (get) => {
+    const first = await get('/');
+    assert.match(first.headers['server-timing'], /^spotify;dur=\d+$/);
+    await get('/');
+    assert.equal(reads, 2);
+    await publish(db, [['/index.html', Buffer.from('fresh')]]);
+    assert.equal((await get('/')).body.toString(), 'fresh');
+    await get('/', { method: 'POST' });
+    assert.equal(reads, 3);
   });
-  const until = async (ok) => { for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(ok()); };
-  await until(() => checks > 4);
-  assert.equal(updates.length, 1);
-  down = true;
-  await until(() => logs.length > 1);
-  assert.match(logs[0], /still serving the last copy.*offline/);
-  down = false;
-  await publish(db, [['/index.html', Buffer.from('v2')]]); version = 'v2';
-  await until(() => updates.length === 2);
-  stop();
-  assert.equal(updates[1], 'v2');
+  assert.match(logs[0], /Read from Spotify in \d+ ms/);
+});
+
+test('requests at the same moment share one read, later ones do not', async () => {
+  let reads = 0, finish;
+  const read = liveReader(() => { reads++; return new Promise((r) => { finish = () => r(new SpoDB(memoryStore())); }); }, () => {});
+  const both = [read(), read()];
+  finish();
+  await Promise.all(both);
+  assert.equal(reads, 1);
+  const next = read();
+  finish();
+  await next;
+  assert.equal(reads, 2);
+});
+
+test('a rate limit gives 503 and leaves Spotify alone until it is over', async () => {
+  let reads = 0;
+  const open = async () => { reads++; throw Object.assign(new Error('Spotify API 429'), { status: 429, retryAfter: 30 }); };
+  await serve(liveReader(open, () => {}), async (get) => {
+    for (let i = 0; i < 3; i++) {
+      const r = await get('/');
+      assert.equal(r.status, 503);
+      assert.ok(Number(r.headers['retry-after']) >= 29);
+      assert.match(r.body.toString(), /Spotify is not answering/);
+    }
+  });
+  assert.equal(reads, 1);
+});
+
+test('a damaged file gives an error page, not a crash', async () => {
+  const db = new SpoDB(memoryStore());
+  await publish(db, FILES);
+  await db.put('site:/bad.html', { br: 'bm90IGJyb3RsaQ==' });
+  await serve(loadSite(db), async (get) => {
+    assert.equal((await get('/bad.html')).status, 500);
+    assert.equal((await get('/')).status, 200);
+  });
 });

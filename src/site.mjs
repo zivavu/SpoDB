@@ -44,14 +44,14 @@ export async function publish(db, files) {
 
 // ----------------------------------------------------------------- serving
 
-/** Unpacks the stored files once, so requests never touch Spotify. */
+/** The stored files by path. Nothing is unpacked until it is sent. */
 export function loadSite(db) {
   const site = new Map();
   for (const [key, value] of db.scan(PREFIX)) {
     const br = Buffer.from(value.br, 'base64');
     const path = key.slice(PREFIX.length);
     site.set(path, {
-      path, br, bytes: brotliDecompressSync(br, { maxOutputLength: MAX_FILE }),
+      path, br, bytes: () => brotliDecompressSync(br, { maxOutputLength: MAX_FILE }),
       type: TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
       etag: `"${createHash('sha256').update(br).digest('hex').slice(0, 16)}"`,
       tracks: db.rows(key).map((r) => ({ title: r.title, seconds: r.duration })),
@@ -60,7 +60,18 @@ export function loadSite(db) {
   return site;
 }
 
-export function respond(site, req, res) {
+/** `readSite` is called for every valid request; it returns { site, ms }. */
+export async function respond(readSite, req, res) {
+  try {
+    await answer(readSite, req, res);
+  } catch {
+    // For example a stored file that does not unpack.
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('This file is damaged in the playlist. Publish the site again to repair it.');
+  }
+}
+
+async function answer(readSite, req, res) {
   const send = (status, headers, body = '') => {
     res.writeHead(status, { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-cache', 'Content-Length': Buffer.byteLength(body), ...headers });
     res.end(req.method === 'HEAD' ? undefined : body);
@@ -72,11 +83,21 @@ export function respond(site, req, res) {
     path = decodeURIComponent(url.pathname);
   } catch { return send(400, {}); }
 
+  let site, timing = {};
+  try {
+    const read = await readSite();
+    site = read.site;
+    if (read.ms !== undefined) timing = { 'Server-Timing': `spotify;dur=${Math.round(read.ms)}` };
+  } catch (e) {
+    return send(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': String(e.retryAfter || 5) },
+      'This site is read from Spotify on every visit, and Spotify is not answering right now. Try again in a moment.');
+  }
+
   // Lets a page show the playlist rows it is made of.
   if (path === '/_spodb.json') {
     const file = site.get(url.searchParams.get('path') ?? '/index.html');
     if (!file) return send(404, {});
-    return send(200, { 'Content-Type': 'application/json' }, JSON.stringify({ path: file.path, bytes: file.bytes.length, tracks: file.tracks }));
+    return send(200, { 'Content-Type': 'application/json' }, JSON.stringify({ path: file.path, bytes: file.bytes().length, tracks: file.tracks }));
   }
 
   if (!site.has(path) && !path.endsWith('/') && site.has(`${path}/index.html`)) {
@@ -88,46 +109,49 @@ export function respond(site, req, res) {
   if (!file) { status = 404; file = site.get('/404.html'); }
   if (!file) return send(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Page not found');
 
-  const headers = { 'Content-Type': file.type, ETag: file.etag, Vary: 'Accept-Encoding' };
+  const headers = { 'Content-Type': file.type, ETag: file.etag, Vary: 'Accept-Encoding', ...timing };
   if (status === 200 && req.headers['if-none-match'] === file.etag) {
     res.writeHead(304, { ETag: file.etag, Vary: 'Accept-Encoding', 'Cache-Control': 'no-cache' });
     return res.end();
   }
   if (/\bbr\b/.test(req.headers['accept-encoding'] ?? '')) return send(status, { ...headers, 'Content-Encoding': 'br' }, file.br);
-  return send(status, headers, file.bytes);
+  return send(status, headers, file.bytes());
 }
 
 /**
- * Checks the playlist version now and then, and reloads only when it changed.
- * If Spotify is unreachable, the last good copy stays up and checks slow down.
+ * Reads the site from Spotify every time and keeps no copy. Requests arriving
+ * while a read is under way share its result. After an error or a rate limit it
+ * stays away from Spotify for as long as asked, since pushing on makes it worse.
  */
-export function watch({ db, snapshot, update, log, every = 30_000, slowest = 600_000 }) {
-  let seen, delay = every, timer, stopped = false;
-  const check = async () => {
-    try {
-      const now = await snapshot();
-      if (now !== seen) {
-        await db.refresh();
-        update(loadSite(db));
-        seen = now;
-      }
-      delay = every;
-    } catch (e) {
-      delay = Math.min(delay * 2, slowest);
-      log(`Could not check Spotify, still serving the last copy (next try in ${Math.round(delay / 1000)}s): ${e.message}`);
-    }
-    if (!stopped) timer = setTimeout(check, delay);
+export function liveReader(open, log) {
+  let reading = null, blockedUntil = 0;
+  return () => {
+    const left = Math.ceil((blockedUntil - Date.now()) / 1000);
+    if (left > 0) return Promise.reject(Object.assign(new Error('Waiting for Spotify'), { retryAfter: left }));
+    reading ??= (async () => {
+      const start = performance.now();
+      try {
+        const site = loadSite(await open());
+        const ms = performance.now() - start;
+        log(`Read from Spotify in ${Math.round(ms)} ms`);
+        return { site, ms };
+      } catch (e) {
+        e.retryAfter ||= 2;
+        blockedUntil = Date.now() + e.retryAfter * 1000;
+        log(`Spotify did not answer, trying again in ${e.retryAfter}s: ${e.message}`);
+        throw e;
+      } finally { reading = null; }
+    })();
+    return reading;
   };
-  timer = setTimeout(check, 0);
-  return () => { stopped = true; clearTimeout(timer); };
 }
 
-function listen(getSite, log) {
+function listen(readSite, log) {
   const port = Number(process.env.PORT ?? 3000), host = process.env.HOST ?? '127.0.0.1';
   return new Promise((resolve, reject) => {
-    const server = createServer((req, res) => respond(getSite(), req, res));
+    const server = createServer((req, res) => void respond(readSite, req, res));
     server.on('error', reject);
-    server.listen(port, host, () => { log(`Serving ${getSite().size} file(s) at http://${host}:${port}`); resolve(server); });
+    server.listen(port, host, () => { log(`Listening at http://${host}:${port}`); resolve(server); });
   });
 }
 
@@ -151,9 +175,8 @@ async function main(argv) {
   if (command === 'preview') {
     const db = new SpoDB(memoryStore());
     await publish(db, readFolder(args[0] ?? 'site'));
-    const site = loadSite(db);
     log(`Preview only: nothing is read from Spotify. It would take ${db.stats().rows} playlist rows.`);
-    await listen(() => site, log);
+    await listen(async () => ({ site: loadSite(db) }), log);
   } else if (command === 'publish' && args[0]) {
     const files = readFolder(args[1] ?? 'site');
     const { db } = await connect(args[0], { manual: argv.includes('--manual'), log });
@@ -163,11 +186,9 @@ async function main(argv) {
     for (const p of removed) log(`  removed ${p}`);
     if (updated.length) log(`Published ${updated.length} file(s) in ${rows} rows`);
   } else if (command === 'serve' && args[0]) {
-    const { db, snapshot } = await connect(args[0], { readOnly: true, log });
-    let site = loadSite(db);
-    if (!site.size) throw new Error('This playlist holds no website yet. Publish one first.');
-    await listen(() => site, log);
-    watch({ db, snapshot, log, update: (next) => { site = next; log(`Loaded ${next.size} file(s) from Spotify`); } });
+    const { db, open } = await connect(args[0], { readOnly: true, log });
+    if (!loadSite(db).size) throw new Error('This playlist holds no website yet. Publish one first.');
+    await listen(liveReader(open, log), log);
   } else {
     log(USAGE);
     process.exitCode = command ? 1 : 0;

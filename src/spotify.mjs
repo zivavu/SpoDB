@@ -22,7 +22,8 @@ async function request(token, url, fetchImpl = fetch, options = {}) {
   const res = await fetchImpl(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
   if (!res.ok) {
     const retry = res.headers?.get?.('retry-after');
-    throw new Error(`Spotify API ${res.status}${retry ? ` (retry after ${retry}s)` : ''}: ${await res.text()}`);
+    const message = `Spotify API ${res.status}${retry ? ` (retry after ${retry}s)` : ''}: ${await res.text()}`;
+    throw Object.assign(new Error(message), { status: res.status, retryAfter: Number(retry) || 0 });
   }
   return res.json();
 }
@@ -49,14 +50,9 @@ export async function fetchPlaylist(token, id, fetchImpl = fetch) {
 
 export const fetchPlaylistRows = async (...args) => (await fetchPlaylist(...args)).rows;
 
-/** Changes whenever the playlist does, for the price of one request. */
-export const fetchSnapshot = async (token, id, fetchImpl = fetch) => (
-  (await request(token, `${API}/v1/playlists/${id}?fields=snapshot_id`, fetchImpl)).snapshot_id
-);
-
 /** The playlist together with the version it was read at. */
 export async function fetchVersion(token, id, fetchImpl = fetch) {
-  const version = () => fetchSnapshot(token, id, fetchImpl);
+  const version = async () => (await request(token, `${API}/v1/playlists/${id}?fields=snapshot_id`, fetchImpl)).snapshot_id;
   for (let i = 0; i < 3; i++) {
     const snapshot = await version();
     const playlist = await fetchPlaylist(token, id, fetchImpl);
