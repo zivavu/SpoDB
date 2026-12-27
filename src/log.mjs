@@ -72,25 +72,30 @@ export function replay(rows) {
     const [, op, id, index, total, crc] = m;
     const group = JSON.stringify([row.artist, row.album.replace(/ \d+\//, ' '), row.duration]);
     if (!writes.has(group)) {
-      writes.set(group, { op, id, key: row.artist, total: Number(total), crc, seq: row.duration, chunks: new Map() });
+      writes.set(group, { op, id, key: row.artist, total: Number(total), crc, seq: row.duration, chunks: new Map(), at: new Map(), repeats: [] });
     }
     const w = writes.get(group);
     w.position = position;
     // A row pasted twice carries the same chunk, so repeats are harmless.
-    if (Number(index) < w.total) w.chunks.set(Number(index), row.title);
+    const i = Number(index);
+    if (w.at.has(i)) w.repeats.push(w.at.get(i));
+    w.at.set(i, row.position ?? position);
+    if (i < w.total) w.chunks.set(i, row.title);
   });
 
   const latest = new Map();
   const complete = new Set();
-  let maxSeq = -1, broken = 0;
+  let maxSeq = -1, maxComplete = -1, broken = 0;
   for (const w of writes.values()) {
     maxSeq = Math.max(maxSeq, w.seq);
     const text = Array.from({ length: w.total }, (_, i) => w.chunks.get(i)).join('');
     if (w.total === 0 || w.chunks.size !== w.total || checksum(w.op, w.key, text) !== w.crc) { broken++; continue; }
     complete.add(w.id);
+    w.complete = true;
+    maxComplete = Math.max(maxComplete, w.seq);
     const best = latest.get(w.key);
     // Two writers can pick the same number; the later row then wins for everyone.
-    if (!best || w.seq > best.seq || (w.seq === best.seq && w.position > best.position)) latest.set(w.key, { ...w, text });
+    if (!best || w.seq > best.seq || (w.seq === best.seq && w.position > best.position)) { w.text = text; latest.set(w.key, w); }
   }
 
   const data = new Map();
@@ -100,5 +105,17 @@ export function replay(rows) {
     data.set(w.key, JSON.parse(w.text));
     liveRows += w.total;
   }
-  return { data, complete, maxSeq, stats: { keys: data.size, rows: ownRows, liveRows, deadRows: ownRows - liveRows, brokenWrites: broken } };
+  // Rows that can be removed without changing any value. A broken write newer
+  // than every complete one may still be arriving, so it is left alone.
+  const superseded = [], markers = [];
+  for (const w of writes.values()) {
+    const all = [...w.at.values(), ...w.repeats];
+    if (latest.get(w.key) === w) {
+      if (w.op === 'd') markers.push(...all);
+      else superseded.push(...w.repeats);
+    } else if (w.complete || w.seq < maxComplete) superseded.push(...all);
+  }
+  const garbage = { superseded: superseded.sort((a, b) => a - b), markers: markers.sort((a, b) => a - b) };
+
+  return { data, complete, maxSeq, garbage, stats: { keys: data.size, rows: ownRows, liveRows, deadRows: ownRows - liveRows, brokenWrites: broken } };
 }
