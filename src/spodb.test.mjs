@@ -71,7 +71,7 @@ test('bad input is refused before anything is written', async () => {
   const db = new SpoDB(list);
   for (const key of ['', 'ż'.repeat(101), 'a\nb', '\ud800']) await assert.rejects(db.put(key, 1), /[Kk]ey/);
   await assert.rejects(db.put('k', undefined), /undefined/);
-  await assert.rejects(db.put('k', 'x'.repeat(25_000)), /limit is 100/);
+  await assert.rejects(db.put('k', 'x'.repeat(200_000)), /limit is 999/);
   assert.equal(list.rows.length, 0);
 });
 
@@ -127,4 +127,18 @@ test('shell commands', async () => {
 test('auto-paste sends nothing when the app is not there', { skip: process.platform !== 'win32' }, () => {
   assert.equal(autoPaste('abc', { processName: 'NoSuchApp_spodb', open: false }), 'not-running');
   assert.throws(() => autoPaste("x'; bad"), /Unexpected/);
+});
+
+test('writeMany groups writes into pastes of at most 1,000 rows', async () => {
+  const list = fakePlaylist();
+  const append = list.append, pastes = [];
+  list.append = (rows, landed) => { pastes.push(rows.length); return append(rows, landed); };
+  const db = new SpoDB(list);
+  await db.put('old', 1);
+  const big = 'x'.repeat(599 * 200);
+  await db.writeMany([{ key: 'a', value: 1 }, { key: 'b', value: big }, { key: 'c', value: big }, { key: 'old' }]);
+  assert.deepEqual(pastes, [1, 601, 601]);
+  assert.deepEqual([db.get('a'), db.get('b') === big, db.get('c') === big, db.has('old')], [1, true, true, false]);
+  await db.writeMany([]);
+  assert.equal(pastes.length, 3);
 });

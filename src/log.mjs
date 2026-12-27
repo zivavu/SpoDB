@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 
 export const FIELD_BYTES = 200;
-export const MAX_CHUNKS = 100;
+export const MAX_CHUNKS = 999;
 const MAX_SEQ = 2 ** 31 - 1;
 const META = /^spodb1 ([pd]) ([0-9a-f]{8}) (\d{1,3})\/(\d{1,3}) ([0-9a-f]{8})$/;
 
@@ -117,5 +117,5 @@ export function replay(rows) {
   }
   const garbage = { superseded: superseded.sort((a, b) => a - b), markers: markers.sort((a, b) => a - b) };
 
-  return { data, complete, maxSeq, garbage, stats: { keys: data.size, rows: ownRows, liveRows, deadRows: ownRows - liveRows, brokenWrites: broken } };
+  return { data, latest, complete, maxSeq, garbage, stats: { keys: data.size, rows: ownRows, liveRows, deadRows: ownRows - liveRows, brokenWrites: broken } };
 }

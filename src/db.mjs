@@ -2,6 +2,9 @@ import { compact } from './compact.mjs';
 import { encodeWrite, replay } from './log.mjs';
 import { canonicalUri } from './uri.mjs';
 
+// The largest paste seen to work on Spotify was 1,500 rows.
+const PASTE_ROWS = 1000;
+
 /**
  * Key-value store over an append-only list of rows.
  *   read()                   -> all rows, in order
@@ -24,16 +27,21 @@ export class SpoDB {
     return [...this.#state.data].filter(([k]) => k.startsWith(prefix))
       .sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, structuredClone(v)]);
   }
+  /** The rows a value is stored in. */
+  rows(key) {
+    const w = this.has(key) && this.#state.latest.get(key);
+    return w ? Array.from({ length: w.total }, (_, i) => ({ title: w.chunks.get(i), duration: w.seq })) : [];
+  }
   stats() { return { ...this.#state.stats }; }
 
   put(key, value) {
     if (value === undefined) return Promise.reject(new Error('Cannot store undefined; use delete()'));
-    return this.#write({ key, value });
+    return this.writeMany([{ key, value }]);
   }
 
   async delete(key) {
     if (!this.has(key)) return false;
-    await this.#write({ key });
+    await this.writeMany([{ key }]);
     return true;
   }
 
@@ -67,13 +75,25 @@ export class SpoDB {
     });
   }
 
-  #write(entry) {
+  /**
+   * Several puts, and deletes for entries without a value, in as few pastes as
+   * possible. Each entry is atomic; the group as a whole is not.
+   */
+  writeMany(entries) {
     return this.#exclusive(async () => {
       await this.refresh();
-      const { id, rows } = encodeWrite({ ...entry, seq: this.#state.maxSeq + 1 });
-      const landed = async () => (await this.refresh(), this.#state.complete.has(id));
-      if (!(await this.#store.append(rows, landed))) {
-        throw new Error(`The write to "${entry.key}" was not confirmed by Spotify. It may still arrive; check with refresh.`);
+      const writes = entries.map((entry, i) => ({ key: entry.key, ...encodeWrite({ ...entry, seq: this.#state.maxSeq + 1 + i }) }));
+      while (writes.length) {
+        const batch = [];
+        let size = 0;
+        while (writes.length && (!batch.length || size + writes[0].rows.length <= PASTE_ROWS)) {
+          size += writes[0].rows.length;
+          batch.push(writes.shift());
+        }
+        const landed = async () => (await this.refresh(), batch.every((w) => this.#state.complete.has(w.id)));
+        if (!(await this.#store.append(batch.flatMap((w) => w.rows), landed))) {
+          throw new Error(`The write to ${batch.map((w) => `"${w.key}"`).join(', ')} was not confirmed by Spotify. It may still arrive; check with refresh.`);
+        }
       }
     });
   }
