@@ -24,6 +24,30 @@ spodb> compact
 
 **Reads** use the Web API. **Writes** cannot, so SpoDB opens the playlist in the desktop app, brings it to the front and presses Ctrl+V, then checks through the API that the rows arrived. If that fails, it asks you to paste. Add `--manual` to always paste yourself. Writing replaces your clipboard, so leave the keyboard and mouse alone for the few seconds it takes.
 
+## Host a website from it
+
+The files in `site/` can live in the playlist too. Try them locally first, without Spotify:
+
+```powershell
+node src/site.mjs preview
+```
+
+Store them in the playlist. This pastes into Spotify, like any write, and only sends files that changed:
+
+```powershell
+node src/site.mjs publish "https://open.spotify.com/playlist/..."
+```
+
+Then serve them from the playlist at <http://127.0.0.1:3000>:
+
+```powershell
+node src/site.mjs serve "https://open.spotify.com/playlist/..."
+```
+
+The server only needs read access. It keeps the site in memory, so visitors never wait for Spotify, checks for a new version every 30 seconds, and keeps serving the last copy if Spotify is unreachable. Set `PORT` and `HOST` to listen elsewhere. A page can fetch `/_spodb.json?path=/index.html` to list the rows it is stored in.
+
+Files are compressed first and can take up to about 145 KB each after that. Deleting a file from the folder removes it from the site on the next publish.
+
 ## Format
 
 | Field | Holds |
@@ -45,9 +69,9 @@ To undo it, run `restore backups/<file>`. It adds back only the rows that are mi
 
 ## Limits
 
-- Spotify silently cuts each field at 200 UTF-8 bytes ([measured](experiment/README.md)). Keys can be 200 bytes; values are split across rows, up to 100 rows (about 20 KB).
+- Spotify silently cuts each field at 200 UTF-8 bytes ([measured](experiment/README.md)). Keys can be 200 bytes; values are split across rows, up to 999 rows (about 200 KB). The largest value tried on real Spotify is 93 rows.
 - Every refresh and write reads the whole playlist, 100 rows per request.
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted, and anyone who can open the playlist can read it.
 
-Tests: `node --test src/spodb.test.mjs src/compact.test.mjs experiment/probe.test.mjs`
+Tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs experiment/probe.test.mjs`
