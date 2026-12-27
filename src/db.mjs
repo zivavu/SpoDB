@@ -1,11 +1,12 @@
 import { compact } from './compact.mjs';
 import { encodeWrite, replay } from './log.mjs';
+import { canonicalUri } from './uri.mjs';
 
 /**
  * Key-value store over an append-only list of rows.
  *   read()                   -> all rows, in order
- *   append(rows, landed)     -> adds rows; resolves true once `landed()` does
- *   load(), removeAt()       -> only for compact(); see compact.mjs
+ *   append(rows, landed)     -> adds rows or URIs; resolves true once `landed()` does
+ *   load(), removeAt()       -> only for compact() and restore(); see compact.mjs
  */
 export class SpoDB {
   #store; #state = replay([]); #queue = Promise.resolve();
@@ -43,6 +44,26 @@ export class SpoDB {
   compact(options) {
     return this.#exclusive(async () => {
       try { return await compact(this.#store, options); } finally { await this.refresh().catch(() => {}); }
+    });
+  }
+
+  /**
+   * Adds back the backed-up items the playlist lacks; returns how many. Items
+   * already there are skipped, or Spotify would stop to ask about duplicates.
+   */
+  async restore(uris) {
+    const wanted = [...new Set(uris.map(canonicalUri))];
+    return this.#exclusive(async () => {
+      const missing = async () => {
+        const present = new Set((await this.#store.load()).uris.filter(Boolean).map(canonicalUri));
+        return wanted.filter((uri) => !present.has(uri));
+      };
+      const add = await missing();
+      if (add.length && !(await this.#store.append(add, async () => (await missing()).length === 0))) {
+        throw new Error('Not every row was confirmed by Spotify. Run restore again to add the rest.');
+      }
+      await this.refresh();
+      return add.length;
     });
   }
 

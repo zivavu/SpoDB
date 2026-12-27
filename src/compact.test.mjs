@@ -16,7 +16,7 @@ function playlist({ shift = 0, onRemove = () => {} } = {}) {
     rows: p.uris.flatMap((u, position) => { const r = u && parseLocal(u); return r ? [{ ...r, position }] : []; }),
   });
   p.read = async () => (await p.load()).rows;
-  p.append = async (rows, landed) => { p.uris.push(...rows.map(toUri)); p.version++; return landed(); };
+  p.append = async (rows, landed) => { p.uris.push(...rows.map((r) => (typeof r === 'string' ? r : toUri(r)))); p.version++; return landed(); };
   p.removeAt = async (positions, snapshot) => {
     assert.equal(snapshot, String(p.version));
     p.requests.push(positions);
@@ -118,4 +118,25 @@ test('the shell removes nothing without "yes"', async () => {
   assert.equal(p.requests.length, 0);
   await execute(db, 'compact yes', (s) => out.push(s), quick());
   assert.equal(out.at(-1), 'Removed 1 row(s)');
+});
+
+test('restore adds only what is missing, whatever way spaces are written', async () => {
+  const p = playlist();
+  const append = p.append, pasted = [];
+  p.append = (rows, landed) => { pasted.push(rows); return append(rows, landed); };
+  p.uris.push(SONG);
+  const db = new SpoDB(p);
+  await db.put('a key', 'one two'); await db.put('b', 1); await db.put('b', 2);
+  const before = db.scan(), saved = [];
+  await db.compact(quick(saved));
+  await db.delete('a key'); await db.delete('b'); await db.compact(quick());
+  assert.deepEqual([p.uris, db.scan()], [[SONG], []]);
+  const backup = saved[0].map((u) => u.replaceAll('%20', '+'));
+  pasted.length = 0;
+  assert.equal(await db.restore(backup), 3);
+  assert.ok(!pasted[0].includes(SONG));
+  assert.deepEqual(db.scan(), before);
+  assert.equal(await db.restore(backup), 0);
+  assert.equal(pasted.length, 1);
+  await assert.rejects(db.restore(['rm -rf']), /Not a playlist item/);
 });

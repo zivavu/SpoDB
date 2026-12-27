@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Interactive SpoDB shell. See README.md.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,6 +16,7 @@ const HELP = `  put <key> <value>   store JSON, or plain text if it is not valid
   refresh             reload from Spotify
   compact             show how many dead rows can be removed
   compact yes         remove them for good (a backup is saved first)
+  restore <file>      add back the rows of a backup that are missing
   exit`;
 
 export function parseValue(text) {
@@ -51,6 +52,13 @@ export async function execute(db, line, log, { backup } = {}) {
       if (!n) log('Nothing to remove');
       else if (rest !== 'yes') log(`${n} dead row(s) can be removed. This cannot be undone. To go ahead: compact yes`);
       else log(`Removed ${await db.compact({ backup })} row(s)`);
+      return true;
+    }
+    case 'restore': {
+      if (!rest) { log('Usage: restore <file>'); return true; }
+      const lines = readFileSync(rest, 'utf8').split(/\r?\n/).filter(Boolean);
+      const added = await db.restore(lines);
+      log(added ? `Restored ${added} row(s)` : 'Nothing is missing');
       return true;
     }
     case 'exit': case 'quit': return false;

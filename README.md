@@ -39,7 +39,9 @@ The playlist is an append-only log and the highest sequence number wins. A write
 
 Overwritten and deleted rows stay in the playlist until you run `compact yes`. It removes only rows SpoDB wrote and no longer needs, for good.
 
-Local files can only be removed by position, so `compact` saves the playlist to `backups/` first, removes a single row as a trial, and re-reads the playlist after every request. If anything looks unexpected, it stops. Do not edit the playlist while it runs. To restore, paste the backup file's contents into an empty playlist.
+Local files can only be removed by position, so `compact` saves the playlist to `backups/` first, removes a single row as a trial, and re-reads the playlist after every request. If anything looks unexpected, it stops. Do not edit the playlist while it runs. 
+
+To undo it, run `restore backups/<file>`. It adds back only the rows that are missing, because Spotify stops to ask when a paste contains items the playlist already has. If you ever see that question, choose "Add new ones". Repeated items in the backup are restored once. Where a key was deleted and compacted since, the backup's value returns.
 
 ## Limits
 
