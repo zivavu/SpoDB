@@ -6,6 +6,9 @@ import { parseLocal } from './uri.mjs';
 
 const REDIRECT = 'http://127.0.0.1:8888/callback';
 
+export const READ = ['playlist-read-private'];
+export const READ_WRITE = [...READ, 'playlist-modify-public', 'playlist-modify-private'];
+
 export function playlistId(input) {
   const m = input.match(/playlist[/:]([A-Za-z0-9]+)/) ?? input.match(/^([A-Za-z0-9]{10,})$/);
   if (!m) throw new Error(`Not a playlist link, URI or id: ${input}`);
@@ -36,16 +39,16 @@ export async function fetchPlaylistRows(token, id, fetchImpl = fetch) {
 }
 
 /**
- * PKCE sign-in, read-only scope. Returns a function giving a valid access token,
+ * PKCE sign-in for the given scopes. Returns a function giving a valid access token,
  * refreshed as needed. Tokens stay in memory and are never saved.
  */
-export async function signIn(clientId, log) {
+export async function signIn(clientId, log, scopes = READ) {
   const verifier = randomBytes(64).toString('base64url');
   const state = randomBytes(16).toString('hex');
   const auth = new URL('https://accounts.spotify.com/authorize');
   auth.search = new URLSearchParams({
     client_id: clientId, response_type: 'code', redirect_uri: REDIRECT, state,
-    scope: 'playlist-read-private', code_challenge_method: 'S256',
+    scope: scopes.join(' '), code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
   });
 
@@ -64,7 +67,7 @@ export async function signIn(clientId, log) {
     const timer = setTimeout(() => { server.close(); reject(new Error('Sign-in timed out after 5 minutes')); }, 300_000);
     server.on('error', (e) => { clearTimeout(timer); reject(e); });
     server.listen(8888, '127.0.0.1', () => {
-      log(`Approve read access in your browser. If it did not open, visit:\n${auth}\n`);
+      log(`Approve ${scopes.some((s) => s.includes('modify')) ? 'read and edit' : 'read'} access to your playlists in your browser. If it did not open, visit:\n${auth}\n`);
       spawn('rundll32', ['url.dll,FileProtocolHandler', auth.href], { stdio: 'ignore' }).on('error', () => {});
     });
   });

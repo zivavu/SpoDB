@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { SpoDB } from './db.mjs';
 import { pasteWriter } from './paste.mjs';
-import { fetchPlaylistRows, playlistId, signIn } from './spotify.mjs';
+import { READ_WRITE, fetchPlaylistRows, playlistId, signIn } from './spotify.mjs';
 
 const HELP = `  put <key> <value>   store JSON, or plain text if it is not valid JSON
   get <key>           read a value
@@ -53,7 +53,7 @@ async function main(args) {
   const clientId = process.env.SPOTIFY_CLIENT_ID;
   if (!clientId) throw new Error('Set SPOTIFY_CLIENT_ID first (see README.md).');
   const id = playlistId(target);
-  const token = await signIn(clientId, console.log);
+  const token = await signIn(clientId, console.log, READ_WRITE);
   const db = new SpoDB({
     read: async () => fetchPlaylistRows(await token(), id),
     append: pasteWriter({ id, manual, log: console.log }),
