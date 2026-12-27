@@ -33,4 +33,15 @@ export function parseLocal(raw) {
   }
 }
 
+/**
+ * One spelling per playlist item, since Spotify writes spaces as "+" and we
+ * write "%20". Throws on anything that is not a playlist item URI.
+ */
+export function canonicalUri(uri) {
+  if (/^spotify:(track|episode):[A-Za-z0-9]+$/.test(uri)) return uri;
+  const row = uri.startsWith('spotify:local:') && parseLocal(uri);
+  if (!row || row.malformed) throw new Error(`Not a playlist item: ${uri.slice(0, 80)}`);
+  return toUri(row);
+}
+
 export const parseRows = (text) => text.split(/\r?\n/).map(parseLocal).filter(Boolean);
