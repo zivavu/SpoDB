@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Interactive SpoDB shell. See README.md.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SpoDB } from './db.mjs';
 import { pasteWriter } from './paste.mjs';
-import { READ_WRITE, fetchPlaylistRows, playlistId, signIn } from './spotify.mjs';
+import { READ_WRITE, fetchPlaylistRows, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
 
 const HELP = `  put <key> <value>   store JSON, or plain text if it is not valid JSON
   get <key>           read a value
@@ -12,6 +14,8 @@ const HELP = `  put <key> <value>   store JSON, or plain text if it is not valid
   scan [prefix]       list keys and values
   stats               row counts
   refresh             reload from Spotify
+  compact             show how many dead rows can be removed
+  compact yes         remove them for good (a backup is saved first)
   exit`;
 
 export function parseValue(text) {
@@ -19,7 +23,7 @@ export function parseValue(text) {
 }
 
 /** Runs one command line; returns false to quit. */
-export async function execute(db, line, log) {
+export async function execute(db, line, log, { backup } = {}) {
   const [, command, rest] = line.trim().match(/^(\S*)\s*([\s\S]*)$/);
   switch (command) {
     case '': return true;
@@ -41,9 +45,26 @@ export async function execute(db, line, log) {
     }
     case 'stats': log(JSON.stringify(db.stats())); return true;
     case 'refresh': await db.refresh(); log(JSON.stringify(db.stats())); return true;
+    case 'compact': {
+      await db.refresh();
+      const n = db.garbage();
+      if (!n) log('Nothing to remove');
+      else if (rest !== 'yes') log(`${n} dead row(s) can be removed. This cannot be undone. To go ahead: compact yes`);
+      else log(`Removed ${await db.compact({ backup })} row(s)`);
+      return true;
+    }
     case 'exit': case 'quit': return false;
     default: log(HELP); return true;
   }
+}
+
+/** One URI per line, so pasting the file into a playlist restores it. */
+function saveBackup(id, uris) {
+  const dir = fileURLToPath(new URL('../backups', import.meta.url));
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`);
+  writeFileSync(file, uris.filter(Boolean).join('\n'));
+  console.log(`Backup: ${file}`);
 }
 
 async function main(args) {
@@ -57,6 +78,8 @@ async function main(args) {
   const db = new SpoDB({
     read: async () => fetchPlaylistRows(await token(), id),
     append: pasteWriter({ id, manual, log: console.log }),
+    load: async () => fetchVersion(await token(), id),
+    removeAt: async (positions, snapshot) => removePositions(await token(), id, positions, snapshot),
   });
   await db.refresh();
   console.log(`Connected. ${JSON.stringify(db.stats())}\n${HELP}`);
@@ -65,7 +88,7 @@ async function main(args) {
   rl.prompt();
   for await (const line of rl) {
     try {
-      if (!(await execute(db, line, console.log))) break;
+      if (!(await execute(db, line, console.log, { backup: (uris) => saveBackup(id, uris) }))) break;
     } catch (e) { console.log(`Error: ${e.message}`); }
     rl.prompt();
   }
