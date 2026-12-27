@@ -4,9 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { SpoDB } from './db.mjs';
-import { pasteWriter } from './paste.mjs';
-import { READ_WRITE, fetchPlaylistRows, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
+import { connect } from './connect.mjs';
 
 const HELP = `  put <key> <value>   store JSON, or plain text if it is not valid JSON
   get <key>           read a value
@@ -79,17 +77,7 @@ async function main(args) {
   const manual = args.includes('--manual');
   const target = args.find((a) => !a.startsWith('--'));
   if (!target) throw new Error('Usage: node src/shell.mjs <playlist link> [--manual]');
-  const clientId = process.env.SPOTIFY_CLIENT_ID;
-  if (!clientId) throw new Error('Set SPOTIFY_CLIENT_ID first (see README.md).');
-  const id = playlistId(target);
-  const token = await signIn(clientId, console.log, READ_WRITE);
-  const db = new SpoDB({
-    read: async () => fetchPlaylistRows(await token(), id),
-    append: pasteWriter({ id, manual, log: console.log }),
-    load: async () => fetchVersion(await token(), id),
-    removeAt: async (positions, snapshot) => removePositions(await token(), id, positions, snapshot),
-  });
-  await db.refresh();
+  const { id, db } = await connect(target, { manual });
   console.log(`Connected. ${JSON.stringify(db.stats())}\n${HELP}`);
 
   const rl = createInterface({ input: process.stdin, output: process.stdout, prompt: 'spodb> ' });

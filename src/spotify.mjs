@@ -49,9 +49,14 @@ export async function fetchPlaylist(token, id, fetchImpl = fetch) {
 
 export const fetchPlaylistRows = async (...args) => (await fetchPlaylist(...args)).rows;
 
+/** Changes whenever the playlist does, for the price of one request. */
+export const fetchSnapshot = async (token, id, fetchImpl = fetch) => (
+  (await request(token, `${API}/v1/playlists/${id}?fields=snapshot_id`, fetchImpl)).snapshot_id
+);
+
 /** The playlist together with the version it was read at. */
 export async function fetchVersion(token, id, fetchImpl = fetch) {
-  const version = async () => (await request(token, `${API}/v1/playlists/${id}?fields=snapshot_id`, fetchImpl)).snapshot_id;
+  const version = () => fetchSnapshot(token, id, fetchImpl);
   for (let i = 0; i < 3; i++) {
     const snapshot = await version();
     const playlist = await fetchPlaylist(token, id, fetchImpl);
