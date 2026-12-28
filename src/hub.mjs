@@ -4,16 +4,18 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { isIPv6 } from 'node:net';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress } from 'node:zlib';
-import { connect } from './connect.mjs';
+import { connect, openWith } from './connect.mjs';
 import { SpoDB } from './db.mjs';
 import { grabPage, problem } from './grab.mjs';
 import { FIELD_BYTES, MAX_CHUNKS, encodeWrite } from './log.mjs';
+import { remoteHub } from './remote.mjs';
 import { fillIn, loadSite, memoryStore, publish, readFolder } from './site.mjs';
-import { playlistId } from './spotify.mjs';
+import { authorize, playlistId, session } from './spotify.mjs';
 import { toUri } from './uri.mjs';
 
 const compress = promisify(brotliCompress);
@@ -179,7 +181,13 @@ export function fileQueue(file) {
 const page = (name) => readFileSync(new URL(`../hub/${name}.html`, import.meta.url), 'utf8');
 const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-async function body(req, max) {
+/** Who to count a request against. One IPv6 connection has a whole /64 of addresses. */
+export function visitorOf(address = '') {
+  const ip = address.replace(/^::ffff:(?=[\d.]+$)/i, '');
+  return isIPv6(ip) ? [...ip.split('::')[0].split(':'), 0, 0, 0, 0].slice(0, 4).join(':') : ip;
+}
+
+export async function body(req, max) {
   const parts = [];
   let size = 0;
   for await (const part of req) {
@@ -196,8 +204,10 @@ async function body(req, max) {
  *   queue            -> { send(app), waiting() }
  *   grab(address)    -> a public web page as one file; see grab.mjs
  *   onPack(html)     -> called with every page that was packed
+ *   addressOf(req)   -> the visitor's IP address
+ * The handler's refresh() reads the list of apps again.
  */
-export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, keep, log = () => {}, now = Date.now }) {
+export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, keep, log = () => {}, now = Date.now }) {
   const apps = remember(async () => listApps(await openHub()), { now, keep });
   const app = remember((id) => readApp(id, openApp), { now, keep });
   const sent = new Map(), grabbed = new Map();
@@ -279,7 +289,7 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
         }
         if (id === 'grab') {
           const address = await body(req, 5000);
-          slowDown(grabbed, req.socket.remoteAddress, 20, "You've opened a lot of websites. Try again in ten minutes.");
+          slowDown(grabbed, visitorOf(addressOf(req)), 20, "You've opened a lot of websites. Try again in ten minutes.");
           if (grabbing >= 3) throw problem(503, 'The hub is busy. Try again in a moment.');
           grabbing++;
           try {
@@ -293,7 +303,7 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
         if (id === 'submit') {
           let input;
           try { input = JSON.parse(await body(req, 10_000)) ?? {}; } catch { throw problem(400, 'The form did not arrive whole. Try again.'); }
-          return json(await submit(input, req.socket.remoteAddress));
+          return json(await submit(input, visitorOf(addressOf(req))));
         }
       }
       throw problem(404, "There's nothing at this address.");
@@ -307,10 +317,11 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
       show(status, 'message', { message });
     }
   }
-  return (req, res) => void answer(req, res).catch((e) => { log(e.message); res.destroy(); });
+  const handler = (req, res) => void answer(req, res).catch((e) => { log(e.message); res.destroy(); });
+  return Object.assign(handler, { refresh: () => apps('', { fresh: true }) });
 }
 
-function listen(handler, port, log) {
+export function listen(handler, port, log) {
   const host = process.env.HOST ?? '127.0.0.1';
   return new Promise((resolve, reject) => {
     const server = createServer(handler);
@@ -325,7 +336,9 @@ const USAGE = `Usage:
   node src/hub.mjs preview                          try the hub without Spotify
   node src/hub.mjs serve <hub playlist>             run the hub
   node src/hub.mjs review <hub playlist>            approve or reject apps people sent (--manual to paste yourself)
-  node src/hub.mjs remove <hub playlist> <playlist> take an app off the hub`;
+  node src/hub.mjs remove <hub playlist> <playlist> take an app off the hub
+  node src/hub.mjs login <hub playlist>             sign a hub on a server in to Spotify
+With HUB_SERVER and HUB_KEY set, here or in .env, review and remove work with the hub on that server.`;
 
 /** Everything in memory. Whatever you packed last is in every playlist you link to, and is approved at once. */
 export async function previewHub(log = () => {}) {
@@ -355,14 +368,14 @@ export async function review({ db, openOther, queue, ask, log }) {
     res.end(current);
   }, 0, () => {});
   try {
-    for (const entry of queue.waiting()) {
+    for (const entry of await queue.waiting()) {
       let app;
       try { app = await readApp(entry.id, openOther); } catch (e) {
         if (!e.visible) throw e;
         log(`\n${entry.name}: ${e.message}`);
         continue;
       }
-      if (app.version !== entry.version) { log(`\n${entry.name} was changed after it was sent. The author has to send it again.`); queue.settle(entry); continue; }
+      if (app.version !== entry.version) { log(`\n${entry.name} was changed after it was sent. The author has to send it again.`); await queue.settle(entry); continue; }
       current = app.page;
       log(`\n${entry.name}${entry.by && ` by ${entry.by}`}, ${app.songs} songs${db.has(PREFIX + entry.id) ? ' (a new version of an app on the hub)' : ''}`);
       log(`  playlist  https://open.spotify.com/playlist/${entry.id}\n  try it    http://127.0.0.1:${server.address().port}`);
@@ -370,18 +383,20 @@ export async function review({ db, openOther, queue, ask, log }) {
       for (const address of loads) log(`  loads     ${address}`);
       for (const address of blocked) log(`  blocked   ${address}`);
       const reply = (await ask('Approve? (y = yes, n = reject, Enter = decide later) ')).trim().toLowerCase();
-      if (reply === 'y') { await approve(db, { ...entry, songs: app.songs }); queue.settle(entry); log('Approved. It shows on the hub within a minute.'); }
-      if (reply === 'n') { queue.settle(entry); log('Rejected.'); }
+      if (reply === 'y') { await approve(db, { ...entry, songs: app.songs }); await queue.settle(entry); log('Approved. It shows on the hub within a minute.'); }
+      if (reply === 'n') { await queue.settle(entry); log('Rejected.'); }
     }
   } finally { server.close(); server.closeAllConnections(); }
 }
 
 async function main(argv) {
   const log = console.log;
+  try { process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url))); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const [command, target, other] = argv.filter((a) => !a.startsWith('--'));
   const manual = argv.includes('--manual');
   const port = Number(process.env.PORT ?? 3000);
   const queue = fileQueue(fileURLToPath(new URL('../hub-queue.jsonl', import.meta.url)));
+  const remote = () => process.env.HUB_SERVER && remoteHub(process.env.HUB_SERVER, process.env.HUB_KEY);
   if (command === 'preview') {
     const hub = await previewHub(log);
     log('Preview only: nothing touches Spotify, and an app you send is approved at once.');
@@ -390,13 +405,30 @@ async function main(argv) {
     const { open, openOther } = await connect(target, { readOnly: true, log });
     await listen(createHub({ openHub: open, openApp: openOther, queue, log }), port, log);
   } else if (command === 'review' && target) {
-    if (!queue.waiting().length) return log('Nothing is waiting for review.');
+    const server = remote(), from = server ? server.queue : queue;
+    if (server) {
+      log(`Reviewing apps sent to ${process.env.HUB_SERVER}`);
+      const days = await server.daysLeft();
+      if (days < 30) log(days > 0 ? `The server's Spotify sign-in ends in ${days} days. Run "login" to renew it.` : `The server needs signing in to Spotify. Run "login".`);
+    }
+    if (!(await from.waiting()).length) return log('Nothing is waiting for review.');
     const connection = await connect(target, { manual, log });
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
-    try { await review({ ...connection, queue, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
+    try { await review({ ...connection, queue: from, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
   } else if (command === 'remove' && target && other) {
     const { db } = await connect(target, { manual, log });
-    log(await db.delete(PREFIX + playlistId(other)) ? 'Removed. It disappears from the hub within a minute.' : 'That app is not on the hub.');
+    const removed = await db.delete(PREFIX + playlistId(other));
+    if (removed) await remote()?.refresh();
+    log(removed ? 'Removed. It disappears from the hub within a minute.' : 'That app is not on the hub.');
+  } else if (command === 'login' && target) {
+    const server = remote(), clientId = process.env.SPOTIFY_CLIENT_ID, playlist = playlistId(target);
+    if (!server) throw new Error('Set HUB_SERVER to the address of your hub first (see README.md).');
+    if (!clientId) throw new Error('Set SPOTIFY_CLIENT_ID first (see README.md).');
+    await server.check();
+    const token = await authorize(clientId, log);
+    await openWith(session(clientId, token))(playlist);
+    await server.signIn({ clientId, playlist, refresh: token.refresh });
+    log(`Done. ${process.env.HUB_SERVER} can read your playlists for 180 days, then run this again.`);
   } else {
     log(USAGE);
     process.exitCode = command ? 1 : 0;
