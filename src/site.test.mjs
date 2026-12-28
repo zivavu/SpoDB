@@ -170,3 +170,26 @@ test('short text files are stored readable, longer ones packed', async () => {
     }
   });
 });
+
+test('a page can carry the text files of a folder, from the same read', async () => {
+  const db = new SpoDB(memoryStore());
+  const page = '<script type="application/json" id="d" data-spodb="/song/"></script>';
+  await publish(db, [['/index.html', Buffer.from(page)], ['/song/a.txt', Buffer.from("</script> $& $'")], ['/other.txt', Buffer.from('no')]]);
+  let reads = 0;
+  await serve(async () => { reads++; return { site: loadSite(db), playlist: 'https://open.spotify.com/playlist/x' }; }, async (get) => {
+    const first = await get('/');
+    const html = first.body.toString();
+    assert.equal(html.match(/<\/script>/g).length, 1);
+    const data = JSON.parse(html.slice(html.indexOf('>') + 1, html.lastIndexOf('</script>')));
+    assert.deepEqual(data.files.map((f) => [f.path, f.text]), [['/song/a.txt', "</script> $& $'"]]);
+    assert.equal(data.page.length, db.rows('site:/index.html').length);
+    assert.equal(data.playlist, 'https://open.spotify.com/playlist/x');
+    assert.equal(reads, 1);
+    assert.deepEqual(brotliDecompressSync((await get('/', { headers: { 'accept-encoding': 'br' } })).body), first.body);
+    assert.equal((await get('/', { headers: { 'if-none-match': first.headers.etag } })).status, 304);
+
+    // Changing only a row must still reach visitors who have the page cached.
+    await db.put('site:/song/a.txt', 'new');
+    assert.equal((await get('/', { headers: { 'if-none-match': first.headers.etag } })).status, 200);
+  });
+});

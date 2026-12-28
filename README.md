@@ -48,7 +48,7 @@ The server only needs read access. It keeps no copy of the site: every request r
 
 Files are compressed first and can take up to about 145 KB each after that. Deleting a file from the folder removes it from the site on the next publish.
 
-A `.txt` file that fits in one row is stored as it is, so its track title stays readable.
+A `.txt` file that fits in one row is stored as it is, so its track title stays readable. A page can load all the text files of a folder without another request by including `<script type="application/json" data-spodb="/song/"></script>`; the server fills it in.
 
 ## Format
 

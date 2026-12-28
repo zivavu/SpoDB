@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
+import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import { connect } from './connect.mjs';
 import { SpoDB } from './db.mjs';
 import { FIELD_BYTES } from './log.mjs';
@@ -72,7 +72,27 @@ export function loadSite(db) {
   return site;
 }
 
-/** `readSite` is called for every valid request; it returns { site, ms }. */
+const SLOT = /(<script type="application\/json"[^>]* data-spodb="([^"]+)"[^>]*>)<\/script>/g;
+
+/**
+ * Fills <script type="application/json" data-spodb="/folder/"></script> in a page with
+ * the text files of that folder, so the page and its data need only one read.
+ */
+function fillIn(file, site, playlist) {
+  if (!file.type.startsWith('text/html')) return file;
+  const html = file.bytes().toString();
+  const filled = html.replace(SLOT, (_, tag, folder) => {
+    const files = [...site.values()].filter((f) => f.path.startsWith(folder) && f.path.endsWith('.txt'))
+      .map((f) => ({ path: f.path, text: f.bytes().toString(), tracks: f.tracks }));
+    const data = JSON.stringify({ playlist, page: file.tracks, files });
+    return `${tag}${data.replaceAll('<', '\\u003c')}</script>`;
+  });
+  if (filled === html) return file;
+  const bytes = Buffer.from(filled);
+  return { ...file, bytes: () => bytes, br: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }), etag: etag(bytes) };
+}
+
+/** `readSite` is called for every valid request; it returns { site, ms, playlist }. */
 export async function respond(readSite, req, res) {
   try {
     await answer(readSite, req, res);
@@ -95,10 +115,11 @@ async function answer(readSite, req, res) {
     path = decodeURIComponent(url.pathname);
   } catch { return send(400, {}); }
 
-  let site, timing = {};
+  let site, playlist = null, timing = {};
   try {
     const read = await readSite();
     site = read.site;
+    playlist = read.playlist ?? null;
     if (read.ms !== undefined) timing = { 'Server-Timing': `spotify;dur=${Math.round(read.ms)}` };
   } catch (e) {
     return send(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': String(e.retryAfter || 5) },
@@ -121,6 +142,7 @@ async function answer(readSite, req, res) {
   if (!file) { status = 404; file = site.get('/404.html'); }
   if (!file) return send(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Page not found');
 
+  file = fillIn(file, site, playlist);
   const headers = { 'Content-Type': file.type, ETag: file.etag, Vary: 'Accept-Encoding', ...timing };
   if (status === 200 && req.headers['if-none-match'] === file.etag) {
     res.writeHead(304, { ETag: file.etag, Vary: 'Accept-Encoding', 'Cache-Control': 'no-cache' });
@@ -135,7 +157,7 @@ async function answer(readSite, req, res) {
  * while a read is under way share its result. After an error or a rate limit it
  * stays away from Spotify for as long as asked, since pushing on makes it worse.
  */
-export function liveReader(open, log) {
+export function liveReader(open, log, playlist = null) {
   let reading = null, blockedUntil = 0;
   return () => {
     const left = Math.ceil((blockedUntil - Date.now()) / 1000);
@@ -146,7 +168,7 @@ export function liveReader(open, log) {
         const site = loadSite(await open());
         const ms = performance.now() - start;
         log(`Read from Spotify in ${Math.round(ms)} ms`);
-        return { site, ms };
+        return { site, ms, playlist };
       } catch (e) {
         e.retryAfter ||= 2;
         blockedUntil = Date.now() + e.retryAfter * 1000;
@@ -198,9 +220,9 @@ async function main(argv) {
     for (const p of removed) log(`  removed ${p}`);
     if (updated.length) log(`Published ${updated.length} file(s) in ${rows} rows`);
   } else if (command === 'serve' && args[0]) {
-    const { db, open } = await connect(args[0], { readOnly: true, log });
+    const { id, db, open } = await connect(args[0], { readOnly: true, log });
     if (!loadSite(db).size) throw new Error('This playlist holds no website yet. Publish one first.');
-    await listen(liveReader(open, log), log);
+    await listen(liveReader(open, log, `https://open.spotify.com/playlist/${id}`), log);
   } else {
     log(USAGE);
     process.exitCode = command ? 1 : 0;
