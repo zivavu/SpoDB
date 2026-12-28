@@ -36,6 +36,12 @@
   .tape { position: relative; display: grid; grid-template-columns: 7rem minmax(0, 1fr) auto; align-items: center; gap: 0 1.5rem; min-height: 4.75rem; background: var(--card); color: var(--ink); text-decoration: none; border-radius: 3px; overflow: hidden; padding-right: 1.5rem; transition: transform 0.15s; }
   .tape:hover, .tape:focus-visible { transform: translateX(1rem); }
   .tape svg { width: 100%; height: 100%; min-height: 4.75rem; }
+  /* The clicked one plays until its page opens. */
+  .tape path { stroke-width: 4; stroke-linecap: round; transform-box: fill-box; transform-origin: center; }
+  .playing path { animation: play 0.45s ease-in-out infinite alternate; }
+  @keyframes play { to { transform: scaleY(0.25); } }
+  @keyframes fade { to { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .playing path { animation-name: fade; animation-duration: 0.9s; } }
   .tape b { font-size: 1.875rem; line-height: 1.1; padding: 0.6rem 0; overflow-wrap: anywhere; }
   .tape b small { font: inherit; font-size: 1.125rem; font-weight: 400; font-stretch: 100%; color: var(--soft); margin-left: 0.4rem; }
   .tape span { color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -178,12 +184,16 @@
       const half = 1 + 25 * (0.2 + 0.8 * next()) * Math.sin((i + 1) / 12 * Math.PI);
       return `M${16 + i * 8} ${(38 - half).toFixed(1)}V${(38 + half).toFixed(1)}`;
     });
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     for (const [k, v] of Object.entries({ viewBox: '0 0 112 76', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
-    for (const [k, v] of Object.entries({ d: bars.join(''), 'stroke-width': 4, 'stroke-linecap': 'round' })) path.setAttribute(k, v);
     svg.style.background = `var(${ground})`;
-    path.style.stroke = `var(${ink})`;
-    svg.append(path);
+    svg.style.stroke = `var(${ink})`;
+    svg.append(...bars.map((d, i) => {
+      const path = document.createElementNS(svg.namespaceURI, 'path');
+      path.setAttribute('d', d);
+      path.style.animationDelay = `${i * -0.17}s`;
+      return path;
+    }));
     return svg;
   }
   async function shelf() {
@@ -192,7 +202,14 @@
       $('shelf').replaceChildren(...apps.map((app) => {
         const link = el('a', '', { className: 'tape', href: `/app/${app.id}` }), name = el('b', app.name);
         if (app.by) name.append(el('small', `by ${app.by}`));
-        link.append(wave(app.id), name, el('span', count(app.songs)));
+        const songs = el('span', count(app.songs));
+        link.append(wave(app.id), name, songs);
+        link.onclick = (e) => {
+          // Those open the app somewhere else.
+          if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          link.classList.add('playing');
+          songs.textContent = 'Loading';
+        };
         const item = el('li');
         item.append(link);
         return item;
@@ -200,6 +217,8 @@
       if (!apps.length) $('shelf').append(el('li')), $('shelf').firstChild.append(el('p', 'The shelf is empty. Yours could be the first app on it.'));
     } catch (e) { $('shelf').replaceChildren(el('li')); $('shelf').firstChild.append(el('p', e.message)); }
   }
+  // The Back button can bring the page back as it was left.
+  onpageshow = (e) => { if (e.persisted) shelf(); };
   // Without an address these stay plain text.
   call('playlists').then((ids) => {
     for (const [name, id] of Object.entries(ids)) $(name).href = `https://open.spotify.com/playlist/${id}`;
