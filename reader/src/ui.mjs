@@ -109,4 +109,6 @@ addEventListener('message', (e) => {
   if (file?.type === 'text/html') show(file);
   else if (file) save(file.path.split('/').pop(), file.type, file.bytes());
 });
+$('online').hidden = !location.protocol.startsWith('http');
+$('online').firstChild.href = location.pathname;
 view('start');

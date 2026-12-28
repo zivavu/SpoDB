@@ -22,6 +22,8 @@
   #start { max-width: 68rem; margin: auto; padding: clamp(1rem, 4vw, 3.5rem); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem clamp(2rem, 6vw, 5rem); align-items: start; }
   #start h1 { font-size: clamp(3rem, 7.5vw, 5.5rem); line-height: 0.96; letter-spacing: -0.02em; margin-bottom: 1.5rem; }
   #start p { max-width: 42ch; }
+  #online { margin-top: 0.75rem; }
+  #online a { color: inherit; font-weight: 700; text-underline-offset: 0.2em; }
   ol { padding: 0; margin: 2rem 0 0; list-style: none; counter-reset: step; display: grid; gap: 1rem; max-width: 42ch; }
   ol li { counter-increment: step; display: grid; grid-template-columns: 2.5rem 1fr; }
   ol li::before { content: counter(step); color: var(--mustard); font-size: 1.75rem; line-height: 1; font-weight: 700; font-stretch: 75%; }
@@ -59,6 +61,7 @@
   <div>
     <h1>Paste a playlist, get a page</h1>
     <p>This opens apps and sites that are stored as Spotify songs. It's a single file, and it works without the internet.</p>
+    <p id="online" hidden><a href="" download="spodb-reader.html">Download it</a> to use it offline.</p>
     <ol>
       <li><span>Open the playlist in the Spotify desktop app and click any song in it.</span></li>
       <li><span>Press <kbd>Ctrl+A</kbd>, then <kbd>Ctrl+C</kbd>. On a Mac, use Cmd.</span></li>
@@ -766,6 +769,8 @@ addEventListener('message', (e) => {
   if (file?.type === 'text/html') show(file);
   else if (file) save(file.path.split('/').pop(), file.type, file.bytes());
 });
+$('online').hidden = !location.protocol.startsWith('http');
+$('online').firstChild.href = location.pathname;
 view('start');
 
 return {  };

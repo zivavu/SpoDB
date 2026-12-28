@@ -24,14 +24,15 @@
   .jump:hover { background: var(--card); }
 
   /* Each app is a tape, seen from its spine. */
-  #shelf { list-style: none; padding: 0; margin: 2.5rem 0 4rem; display: grid; gap: 0.4rem; }
+  #shelf { list-style: none; padding: 0; margin: 2.5rem 0 1.5rem; display: grid; gap: 0.4rem; }
   .tape { display: grid; grid-template-columns: 7rem minmax(0, 1fr) auto; align-items: center; gap: 0 1.5rem; min-height: 4.75rem; background: var(--card); color: var(--ink); text-decoration: none; border-radius: 3px; overflow: hidden; padding-right: 1.5rem; transition: transform 0.15s; }
   .tape:hover, .tape:focus-visible { transform: translateX(1rem); }
   .tape i { align-self: stretch; }
   .tape b { font-size: 1.875rem; line-height: 1.1; padding: 0.6rem 0; overflow-wrap: anywhere; }
   .tape b small { font: inherit; font-size: 1.125rem; font-weight: 400; font-stretch: 100%; color: var(--soft); margin-left: 0.4rem; }
   .tape span { color: var(--soft); font-variant-numeric: tabular-nums; }
-  #shelf p { color: var(--card); }
+  #shelf p, .more, .more a { color: var(--card); }
+  .more { margin-bottom: 4rem; }
 
   .add { background: var(--card); border-radius: 3px; padding: clamp(1.5rem, 5vw, 3.5rem); }
   h2 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1; margin-bottom: 2rem; }
@@ -84,6 +85,7 @@
   </header>
   <main>
     <ul id="shelf" aria-label="Apps"><li><p>Loading the apps</p></li></ul>
+    <p class="more">Have a playlist that isn't here? <a href="/reader">Open it in the reader</a>. It needs only the songs you copy from Spotify.</p>
     <section class="add" id="add">
       <h2>Add your app</h2>
       <ol class="steps">

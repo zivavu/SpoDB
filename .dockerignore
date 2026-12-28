@@ -1,4 +1,5 @@
 *
 !src
 !hub
+!reader/spodb-reader.html
 src/*.test.mjs

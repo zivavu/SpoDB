@@ -178,6 +178,7 @@ export function fileQueue(file) {
 
 // ----------------------------------------------------------------- server
 
+const reader = () => readFileSync(new URL('../reader/spodb-reader.html', import.meta.url));
 const page = (name) => readFileSync(new URL(`../hub/${name}.html`, import.meta.url), 'utf8');
 const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
@@ -270,6 +271,8 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
     const get = req.method === 'GET' || req.method === 'HEAD';
     try {
       if (get && pathname === '/') return show(200, 'index');
+      // The reader brings its own rules, which the pages it opens have to share.
+      if (get && pathname === '/reader') return send(200, 'text/html', reader(), { 'Content-Security-Policy': "frame-ancestors 'none'" });
       if (get && pathname === '/api/apps') return json((await apps()).map(({ version, ...rest }) => rest));
       if (get && route === 'app' && more === undefined) {
         const { name, by, songs } = await approved(id);

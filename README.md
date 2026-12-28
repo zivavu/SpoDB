@@ -103,7 +103,7 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
 
 ### Put the hub online
 
-`fly.toml` and `Dockerfile` run the hub on [Fly.io](https://fly.io). You need an account with a card and the `flyctl` command (`winget install Fly-io.flyctl`, then open a new terminal). The setup here should cost about $4 a month, and the free plan covers the first $5.
+`fly.toml` and `Dockerfile` run the hub on [Fly.io](https://fly.io). You need an account with a card and the `flyctl` command (`winget install Fly-io.flyctl`, then open a new terminal). Without a card, Fly stops the hub after five minutes. The setup here should cost about $4 a month, and the free plan covers the first $5.
 
 1. Pick a name for the hub. If it isn't `spodb-hub`, change it in `fly.toml` too. Then make a file called `.env` next to this README. For the key, use the output of `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
@@ -134,7 +134,7 @@ The server keeps the queue and a Spotify sign-in on its disk. The sign-in can re
 
 ## Read a playlist offline
 
-`reader/spodb-reader.html` opens apps and sites from a playlist without the Spotify API, a server or a Client ID. It's one file that works without the internet, so you can send it to anyone.
+`reader/spodb-reader.html` opens apps and sites from a playlist without the Spotify API, a server or a Client ID. It's one file that works without the internet, so you can send it to anyone. The hub also has it at `/reader`.
 
 1. Open the playlist in the Spotify desktop app and click any song in it.
 2. Press Ctrl+A, then Ctrl+C. Spotify copies a link for every song, and the titles in those links hold the page.

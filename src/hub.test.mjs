@@ -107,6 +107,14 @@ run('a website link brings back its page', async (w) => {
   assert.equal((await w.post('/api/grab', 'x')).status, 429);
 }, { grab: async (a) => ({ html: a === 'big' ? 'x'.repeat(2 ** 21 + 1) : `<p>${a}`, missing: [], url: 'x' }) });
 
+run('the reader is there even when Spotify is not', async (w) => {
+  w.fail = new Error('down');
+  const reply = await w.get('/reader'), html = await reply.text();
+  assert.equal(reply.status, 200);
+  assert.ok(html.includes('<title>SpoDB Reader</title>') && html.includes('http-equiv="Content-Security-Policy"'));
+  assert.equal(reply.headers.get('content-security-policy'), "frame-ancestors 'none'");
+});
+
 run('Spotify trouble shows the last copy, then an error, and is not hammered', async (w) => {
   w.paste('one', (await packPage(HTML)).text);
   await approve(w.hub, { ...(await readApp('one', w.open)), name: 'A', by: '' });
