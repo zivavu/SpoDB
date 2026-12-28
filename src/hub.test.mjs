@@ -172,7 +172,7 @@ run('links to the hub and its apps have a preview with a picture', async (w) => 
   for (const [path, title] of [['/', 'SpoDB Hub: apps made of songs'], ['/app/one', '&#34;&#62;&#60;b&#62;A']]) {
     const html = await (await w.get(path)).text();
     assert.ok(html.includes(`<meta property="og:title" content="${title}">`), path);
-    assert.match(html, /<meta property="og:image" content="https:\/\/127\.0\.0\.1:\d+\/card\.png">/);
+    assert.match(html, /<meta property="og:image" content="https:\/\/127\.0\.0\.1:\d+\/card\.png\?2">/);
     assert.ok(!html.includes('{{'), path);
   }
   const picture = await w.get('/card.png');
