@@ -24,13 +24,17 @@ const MAX_ITEMS = 2 * MAX_CHUNKS;
 const MAX_WAITING = 200;
 const KEEP_MS = 60_000;
 
+/** Sites that apps can load scripts from. A script from anywhere else could easily change after approval. */
+export const SCRIPT_SITES = [
+  'cdn.jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com', 'esm.sh', 'cdn.tailwindcss.com', 'code.jquery.com', 'ajax.googleapis.com',
+];
+
 // Apps are strangers' code. The sandbox gives each one an origin of its own, so it
-// cannot touch the hub or other apps. Nothing loads from outside, so an app cannot
-// pull in code that was not there when it was approved.
+// cannot touch the hub or other apps. fetch() to other sites stays off.
 const APP_POLICY = [
   'sandbox allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox',
-  "default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval' blob: data:", "style-src 'unsafe-inline' data: blob:",
-  'img-src data: blob:', 'font-src data: blob:', 'media-src data: blob:', 'connect-src data: blob:', 'worker-src data: blob:',
+  "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' blob: data: ${SCRIPT_SITES.map((s) => `https://${s}`).join(' ')}`,
+  "style-src 'unsafe-inline' data: blob: https:", 'img-src data: blob: https:', 'font-src data: blob: https:', 'media-src data: blob: https:', 'connect-src data: blob:', 'worker-src data: blob:',
   "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
 ].join('; ');
 
@@ -38,6 +42,29 @@ const APP_POLICY = [
 const problem = (status, message, extra) => Object.assign(new Error(message), { status, visible: true, ...extra });
 
 // ------------------------------------------------------------------- apps
+
+/**
+ * What the tags of a page load from elsewhere, and which of that the hub blocks.
+ * Only a hint: scripts can load more while they run.
+ */
+export function outside(html) {
+  const loads = new Set(), blocked = new Set();
+  // Text inside scripts is not markup.
+  const markup = html.replace(/<!--[\s\S]*?-->/g, '').replace(/(<script\b[^>]*>)[\s\S]*?<\/script\s*>/gi, '$1');
+  for (const [tag, name] of markup.matchAll(/<(script|link|img|source|video|audio|iframe|object|embed)\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi)) {
+    const kind = name.toLowerCase();
+    if (kind === 'link' && !/\brel\s*=\s*["']?[^"'>]*\b(stylesheet|modulepreload)\b/i.test(tag)) continue;
+    for (const m of tag.matchAll(/\s(?:src|href|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+      const address = (m[1] ?? m[2] ?? m[3]).trim();
+      if (!address || /^(data|blob|about|javascript):|^#/i.test(address)) continue;
+      const url = URL.parse(address, 'relative://page');
+      const script = kind === 'script' || /\bmodulepreload\b/i.test(tag);
+      const fine = url?.protocol === 'https:' && !/^(iframe|object|embed)$/.test(kind) && (!script || SCRIPT_SITES.includes(url.host));
+      (fine ? loads : blocked).add(address);
+    }
+  }
+  return { loads: [...loads], blocked: [...blocked] };
+}
 
 /** The songs to paste for a page, one URI per line. */
 export async function packPage(html) {
@@ -48,7 +75,7 @@ export async function packPage(html) {
   const needs = Math.ceil(JSON.stringify(value).length / FIELD_BYTES);
   if (needs > MAX_CHUNKS) throw problem(400, `That page would take ${needs} songs, and the limit is ${MAX_CHUNKS}. Try making it smaller.`);
   const { rows } = encodeWrite({ key: `site:${PAGE}`, value, seq: 1 });
-  return { songs: rows.length, text: rows.map(toUri).join('\n') };
+  return { songs: rows.length, text: rows.map(toUri).join('\n'), blocked: outside(html).blocked };
 }
 
 /** Changes whenever any file of the site does. */
@@ -328,6 +355,9 @@ export async function review({ db, openOther, queue, ask, log }) {
       current = app.page;
       log(`\n${entry.name}${entry.by && ` by ${entry.by}`}, ${app.songs} songs${db.has(PREFIX + entry.id) ? ' (a new version of an app on the hub)' : ''}`);
       log(`  playlist  https://open.spotify.com/playlist/${entry.id}\n  try it    http://127.0.0.1:${server.address().port}`);
+      const { loads, blocked } = outside(app.page.toString());
+      for (const address of loads) log(`  loads     ${address}`);
+      for (const address of blocked) log(`  blocked   ${address}`);
       const reply = (await ask('Approve? (y = yes, n = reject, Enter = decide later) ')).trim().toLowerCase();
       if (reply === 'y') { await approve(db, { ...entry, songs: app.songs }); queue.settle(entry); log('Approved. It shows on the hub within a minute.'); }
       if (reply === 'n') { queue.settle(entry); log('Rejected.'); }

@@ -79,7 +79,7 @@ The hub is a gallery of apps that each live in their author's own playlist. Try 
 node src/hub.mjs preview
 ```
 
-To add an app, you paste its HTML and the hub turns it into songs. You copy those, paste them into a new public playlist and send the hub its link. Nobody but the person running the hub needs a Client ID. The app has to be a single page, up to 999 songs long, with everything inside it.
+To add an app, you paste its HTML and the hub turns it into songs. You copy those, paste them into a new public playlist and send the hub its link. Nobody but the person running the hub needs a Client ID. The app has to be a single page, up to 999 songs long, with its own scripts and styles inside it. It can load images, fonts, styles, sound and video from any https address, and scripts from a few popular CDNs (`SCRIPT_SITES` in `src/hub.mjs`).
 
 To run the hub, make a playlist for the list of apps and serve it:
 
@@ -95,7 +95,7 @@ node src/hub.mjs review "https://open.spotify.com/playlist/..."
 
 To take an app down, run `node src/hub.mjs remove` with the hub's playlist and the app's.
 
-Apps are other people's code, so they run in a sandbox. They can't reach the hub, each other or any other site, and they can't store anything in the browser. A page can still send its visitor to another address, so look at what you approve. You approve one exact version: if the author changes the playlist, the app is hidden until you review it again.
+Apps are other people's code, so they run in a sandbox. They can't reach the hub or each other, call other sites with `fetch`, or store anything in the browser. You approve one exact version of the page, and if the author changes the playlist, the app is hidden until you review it again. That doesn't cover what the page loads from elsewhere: an image, or a CDN script without a version in its address, can change later. The review lists the addresses it finds in the page's tags, but scripts can load more while they run. Sites an app loads from also see its visitors' IP addresses.
 
 Unlike a single site, the hub keeps what it reads from Spotify in memory for a minute, because all visits count against one Spotify account.
 

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SpoDB } from './db.mjs';
-import { approve, createHub, fileQueue, listApps, packPage, readApp, remember, review } from './hub.mjs';
+import { approve, createHub, fileQueue, listApps, outside, packPage, readApp, remember, review } from './hub.mjs';
 import { memoryStore } from './site.mjs';
 import { fetchPlaylist } from './spotify.mjs';
 import { parseLocal } from './uri.mjs';
@@ -136,6 +136,16 @@ run('a review shows each app and stores only the approved ones', async (w) => {
   await review({ db: w.hub, openOther: w.open, queue, ask, log: (l) => lines.push(l) });
   assert.deepEqual(listApps(w.hub).map((a) => a.id), ['yes']);
   assert.deepEqual([queue.settled, replies], [['yes', 'no', 'changed'], []]);
+});
+
+test('the author hears about everything the hub will not load', () => {
+  const { loads, blocked } = outside(`<!-- <img src="no.png"> -->
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=A"><link rel=icon href=x.ico><link rel="modulepreload" href="/a.js">
+    <script type="module" src="https://esm.sh/three@0.170.0"></script><script>document.write('<img src="made-up.png">')</script>
+    <script src='https://evil.example/x.js'></script><SCRIPT SRC=//unpkg.com/a></SCRIPT><script src="https://esm.sh.evil.example/x"></script>
+    <img alt="a > b" src="http://a.example/a.png"><img src=https://a.example/b.png><img src="data:image/gif;base64,x"><iframe src="https://a.example"></iframe><a href="page.html">x</a>`);
+  assert.deepEqual(loads, ['https://fonts.googleapis.com/css2?family=A', 'https://esm.sh/three@0.170.0', 'https://a.example/b.png']);
+  assert.deepEqual(blocked, ['/a.js', 'https://evil.example/x.js', '//unpkg.com/a', 'https://esm.sh.evil.example/x', 'http://a.example/a.png', 'https://a.example']);
 });
 
 test('the queue keeps the newest undecided version of each app', () => {
