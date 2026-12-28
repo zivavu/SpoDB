@@ -523,7 +523,7 @@ async function main(argv) {
   } else if (command === 'serve' && args[0]) {
     const { id, open, openOther } = await connect(args[0], { readOnly: true, log });
     const list = args[1] && playlistId(args[1]);
-    await listen(createHub({ openHub: open, openList: list ? () => openOther(list) : open, openApp: openOther, playlists: () => ({ front: id, list: list || id }), queue, log }), port, log);
+    await listen(createHub({ openHub: open, openList: list ? () => openOther(list) : open, openApp: openOther, playlists: () => ({ front: id, list: list || id }), queue, keep: 0, log }), port, log);
   } else if (command === 'front' && (server || args[0])) {
     const { id, db } = await connect(await pickPlaylist(server, 'hub', args[0]), { manual, log });
     const changed = await publishFront(db);

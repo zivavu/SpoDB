@@ -4,8 +4,9 @@ primary_region = "fra"
 
 [env]
   VISITOR_HEADER = "fly-client-ip"
-  # How old a playlist can get before a visit reads it again. Raise it if Spotify starts refusing.
-  KEEP_SECONDS = "60"
+  # How old a playlist can get before a visit reads it again. At 0, every visit reads it from
+  # Spotify. Raise it if Spotify starts refusing.
+  KEEP_SECONDS = "0"
 
 [http_service]
   internal_port = 8080

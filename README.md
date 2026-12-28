@@ -132,7 +132,7 @@ To take an app down without going through the rest, run `node src/hub.mjs remove
 
 Apps are other people's code, so they run in a sandbox. They can't reach the hub or each other, call other sites with `fetch`, or store anything in the browser. If the author changes the playlist, the new version goes up by itself and is on the list of things to check again. That doesn't cover what the page loads from elsewhere: an image, or a CDN script without a version in its address, can change later. The review lists the addresses it finds in the page's tags, but scripts can load more while they run. Sites an app loads from also see its visitors' IP addresses.
 
-Unlike a single site, the hub keeps what it reads from Spotify in memory for a minute, because all visits count against one Spotify account.
+The hub reads everything from Spotify again on every visit. It only remembers the last copy for when Spotify doesn't answer. All visits count against one Spotify account, so a busy hub can run into its limits.
 
 ### Put the hub online
 
@@ -181,7 +181,7 @@ node src/hub.mjs front
 
 `review` goes through every unchecked app, or just one if you add its link. `remove` and `allow` need the app's link. `remove` takes the app down at once, and only asks for Spotify if the app is in the list as well. After changing `hub/index.html`, run `front`, because `flyctl deploy` only updates the hub's own copy. You still run these on your computer, because only the Spotify desktop app can paste songs.
 
-The server keeps the unchecked apps, the removed ones and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see the unchecked apps and take any app down, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 60 now, and `front`, `review` and `remove` show their changes right away anyway. Raise it if Spotify starts refusing requests. Without it, the hub keeps things for five minutes.
+The server keeps the unchecked apps, the removed ones and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see the unchecked apps and take any app down, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 0 now, so every visit reads from Spotify. Raise it if Spotify starts refusing requests. Without it, the hub keeps things for five minutes.
 
 ## Read a playlist offline
 
