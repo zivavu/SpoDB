@@ -79,7 +79,9 @@ The hub is a gallery of apps that each live in their author's own playlist. Try 
 node src/hub.mjs preview
 ```
 
-To add an app, you paste its HTML and the hub turns it into songs. You copy those, paste them into a new public playlist and send the hub its link. Nobody but the person running the hub needs a Client ID. The app has to be a single page, up to 999 songs long, with its own scripts and styles inside it. It can load images, fonts, styles, sound and video from any https address, and scripts from a few popular CDNs (`SCRIPT_SITES` in `src/hub.mjs`).
+To add an app, you paste its HTML or a link to a public website, and the hub turns it into songs. You copy those, paste them into a new public playlist and send the hub its link. Nobody but the person running the hub needs a Client ID. The app has to be a single page, up to 999 songs long, with its own scripts and styles inside it. It can load images, fonts, styles, sound and video from any https address, and scripts from a few popular CDNs (`SCRIPT_SITES` in `src/hub.mjs`).
+
+With a link, the hub downloads that one page and puts the site's scripts and styles inside it, including JavaScript modules. Images and fonts stay links to the original site. Big sites won't fit in a playlist. Sites that load data from a server while they run won't work, because apps can't use `fetch`. The hub only opens public addresses, so nobody can use it to look around your own network.
 
 To run the hub, make a playlist for the list of apps and serve it:
 
@@ -125,4 +127,4 @@ To undo it, run `restore backups/<file>`. It only adds back the rows that are mi
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
+To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs src/grab.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`

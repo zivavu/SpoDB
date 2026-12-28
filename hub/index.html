@@ -42,13 +42,14 @@
   h3 { font-size: 1.375rem; line-height: 1.3; }
   .steps p, .steps ul { max-width: 62ch; }
   .steps ul { padding-left: 1.2em; }
-  #blocked li { overflow-wrap: anywhere; }
+  #blocked li, #missing li { overflow-wrap: anywhere; }
   .soft { color: var(--soft); }
   label { font-weight: 700; display: grid; gap: 0.3rem; width: 100%; }
   label small { font-size: 1rem; font-weight: 400; color: var(--soft); }
   textarea, input[type="text"], input[type="url"] { font: inherit; font-weight: 400; color: inherit; width: 100%; background: #fff; border: 1px solid var(--soft); border-radius: 3px; padding: 0.6rem 0.75rem; }
   textarea { font: 0.9375rem/1.45 Consolas, "Cascadia Mono", Menlo, monospace; height: 13rem; resize: vertical; }
   .row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+  .link { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.75rem; width: 100%; }
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem 1.25rem; width: 100%; }
   .fields .wide { grid-column: 1 / -1; }
   button { font: inherit; font-weight: 700; color: var(--card); background: var(--ground); border: 2px solid var(--ground); border-radius: 3px; padding: 0.55rem 1.25rem; cursor: pointer; }
@@ -70,7 +71,7 @@
     .tape b { font-size: 1.5rem; padding: 0; }
     .tape b small { display: block; margin: 0; }
     .steps > li { grid-template-columns: 1fr; gap: 0.5rem; }
-    .fields { grid-template-columns: 1fr; }
+    .fields, .link { grid-template-columns: 1fr; justify-items: start; }
   }
 </style>
 </head>
@@ -87,9 +88,15 @@
       <h2>Add your app</h2>
       <ol class="steps">
         <li><div>
-          <h3>Paste your page</h3>
-          <p>It has to be one HTML file, with your own scripts and styles inside it. Images and fonts can come from any https address, and scripts from popular CDNs like jsDelivr, unpkg and cdnjs.</p>
-          <label>HTML <textarea id="html" spellcheck="false" autocomplete="off"></textarea></label>
+          <h3>Add your page</h3>
+          <p>Paste a link and the hub packs the site's scripts and styles into one page, or paste HTML that already has them inside. Images and fonts can come from any https address, and scripts from popular CDNs like jsDelivr, unpkg and cdnjs. Pages that load data from a server while they run won't work here.</p>
+          <form id="grab" class="link">
+            <label>Link to your website <input type="text" name="address" inputmode="url" autocomplete="url" placeholder="https://"></label>
+            <button class="plain" id="fetch">Get the page</button>
+          </form>
+          <p class="said" id="grabbed" role="status" hidden></p>
+          <div id="missing" role="status" hidden><p>These files couldn't come along, so parts of the page may not work:</p><ul></ul></div>
+          <label>Or paste the HTML <textarea id="html" spellcheck="false" autocomplete="off"></textarea></label>
           <div class="row">
             <button id="pack">Turn it into songs</button>
             <button id="try" class="plain">Try it first</button>
@@ -176,14 +183,33 @@
   async function load(file) {
     if (!file) return;
     $('html').value = await file.text();
-    $('html').oninput();
+    $('html').dispatchEvent(new Event('input'));
     say('packed', `Opened ${file.name}.`);
   }
   $('file').onchange = () => { load($('file').files[0]); $('file').value = ''; };
   $('html').ondragover = (e) => e.preventDefault();
   $('html').ondrop = (e) => { if (e.dataTransfer.files[0]) { e.preventDefault(); load(e.dataTransfer.files[0]); } };
 
-  const missing = () => { if ($('html').value.trim()) return false; say('packed', 'Paste your HTML first.', true); $('html').focus(); return true; };
+  $('html').addEventListener('input', () => { $('grabbed').hidden = $('missing').hidden = true; });
+  $('grab').onsubmit = async (e) => {
+    e.preventDefault();
+    const before = $('html').value;
+    $('fetch').disabled = true;
+    $('missing').hidden = true;
+    $('grabbed').hidden = false;
+    say('grabbed', 'Getting the page');
+    try {
+      const page = await call('grab', e.target.elements.address.value);
+      if ($('html').value !== before) return say('grabbed', 'You changed the HTML while the page was loading. Get the page again to replace it.', true);
+      $('html').value = page.html;
+      $('html').oninput();
+      say('grabbed', `Got ${new URL(page.url).host}. Try it before you turn it into songs.`);
+      $('missing').hidden = !page.missing.length;
+      $('missing').lastChild.replaceChildren(...page.missing.map((address) => el('li', address)));
+    } catch (err) { say('grabbed', err.message, true); } finally { $('fetch').disabled = false; }
+  };
+
+  const missing = () => { if ($('html').value.trim()) return false; say('packed', 'Add your page first.', true); $('html').focus(); return true; };
   $('pack').onclick = async () => {
     if (missing()) return;
     const html = $('html').value;

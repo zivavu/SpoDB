@@ -99,6 +99,14 @@ run('packing refuses what cannot fit, and other sites cannot use the forms', asy
   assert.match(preview.headers.get('content-security-policy'), /^sandbox /);
 });
 
+run('a website link brings back its page', async (w) => {
+  assert.deepEqual(await (await w.post('/api/grab', 'site.example')).json(), { html: '<p>site.example', missing: [], url: 'x' });
+  assert.equal((await w.post('/api/grab', 'big')).status, 422);
+  assert.equal((await w.post('/api/grab', 'site.example', { origin: 'https://evil.example' })).status, 403);
+  for (let i = 0; i < 18; i++) await w.post('/api/grab', 'x');
+  assert.equal((await w.post('/api/grab', 'x')).status, 429);
+}, { grab: async (a) => ({ html: a === 'big' ? 'x'.repeat(2 ** 21 + 1) : `<p>${a}`, missing: [], url: 'x' }) });
+
 run('Spotify trouble shows the last copy, then an error, and is not hammered', async (w) => {
   w.paste('one', (await packPage(HTML)).text);
   await approve(w.hub, { ...(await readApp('one', w.open)), name: 'A', by: '' });

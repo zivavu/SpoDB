@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { brotliCompress } from 'node:zlib';
 import { connect } from './connect.mjs';
 import { SpoDB } from './db.mjs';
+import { grabPage, problem } from './grab.mjs';
 import { FIELD_BYTES, MAX_CHUNKS, encodeWrite } from './log.mjs';
 import { fillIn, loadSite, memoryStore, publish, readFolder } from './site.mjs';
 import { playlistId } from './spotify.mjs';
@@ -35,11 +36,8 @@ const APP_POLICY = [
   'sandbox allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox',
   "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' blob: data: ${SCRIPT_SITES.map((s) => `https://${s}`).join(' ')}`,
   "style-src 'unsafe-inline' data: blob: https:", 'img-src data: blob: https:', 'font-src data: blob: https:', 'media-src data: blob: https:', 'connect-src data: blob:', 'worker-src data: blob:',
-  "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
+  "form-action 'none'", 'base-uri https:', "frame-ancestors 'self'",
 ].join('; ');
-
-/** An error whose message is meant for the visitor. */
-const problem = (status, message, extra) => Object.assign(new Error(message), { status, visible: true, ...extra });
 
 // ------------------------------------------------------------------- apps
 
@@ -54,6 +52,7 @@ export function outside(html) {
   for (const [tag, name] of markup.matchAll(/<(script|link|img|source|video|audio|iframe|object|embed)\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi)) {
     const kind = name.toLowerCase();
     if (kind === 'link' && !/\brel\s*=\s*["']?[^"'>]*\b(stylesheet|modulepreload)\b/i.test(tag)) continue;
+    if (kind === 'link' && /\sdisabled\b/i.test(tag)) continue;
     for (const m of tag.matchAll(/\s(?:src|href|poster|data)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
       const address = (m[1] ?? m[2] ?? m[3]).trim();
       if (!address || /^(data|blob|about|javascript):|^#/i.test(address)) continue;
@@ -195,18 +194,19 @@ async function body(req, max) {
  *   openHub()        -> the hub's own database
  *   openApp(id, max) -> the database in any playlist
  *   queue            -> { send(app), waiting() }
+ *   grab(address)    -> a public web page as one file; see grab.mjs
  *   onPack(html)     -> called with every page that was packed
  */
-export function createHub({ openHub, openApp, queue, onPack, keep, log = () => {}, now = Date.now }) {
+export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, keep, log = () => {}, now = Date.now }) {
   const apps = remember(async () => listApps(await openHub()), { now, keep });
   const app = remember((id) => readApp(id, openApp), { now, keep });
-  const sent = new Map();
-  let packing = 0;
+  const sent = new Map(), grabbed = new Map();
+  let packing = 0, grabbing = 0;
 
-  /** Ten submissions per address in ten minutes. */
-  const slowDown = (address) => {
+  /** Only so many requests per address in ten minutes. */
+  const slowDown = (sent, address, limit, message) => {
     const recent = (sent.get(address) ?? []).filter((t) => now() - t < 600_000);
-    if (recent.length >= 10) throw problem(429, "You've sent a lot of apps. Try again in ten minutes.");
+    if (recent.length >= limit) throw problem(429, message);
     if (sent.size > 10_000) sent.clear();
     sent.set(address, [...recent, now()]);
   };
@@ -216,7 +216,7 @@ export function createHub({ openHub, openApp, queue, onPack, keep, log = () => {
     if (!name) throw problem(400, 'Give your app a name.');
     let id;
     try { id = playlistId(String(input.link ?? '').trim()); } catch { throw problem(400, "That isn't a Spotify playlist link. In Spotify, use Share, then Copy link to playlist."); }
-    slowDown(address);
+    slowDown(sent, address, 10, "You've sent a lot of apps. Try again in ten minutes.");
     const { version, songs } = await app(id, { fresh: true });
     if ((await apps()).some((a) => a.id === id && a.version === version)) throw problem(409, 'This app is already on the hub.');
     const waiting = queue.waiting();
@@ -276,6 +276,17 @@ export function createHub({ openHub, openApp, queue, onPack, keep, log = () => {
           if (packing >= 3) throw problem(503, 'The hub is busy. Try again in a moment.');
           packing++;
           try { const packed = await packPage(html); await onPack?.(html); return json(packed); } finally { packing--; }
+        }
+        if (id === 'grab') {
+          const address = await body(req, 5000);
+          slowDown(grabbed, req.socket.remoteAddress, 20, "You've opened a lot of websites. Try again in ten minutes.");
+          if (grabbing >= 3) throw problem(503, 'The hub is busy. Try again in a moment.');
+          grabbing++;
+          try {
+            const page = await grab(address);
+            if (Buffer.byteLength(page.html) > MAX_HTML) throw problem(422, 'That page is too big for the hub.');
+            return json(page);
+          } finally { grabbing--; }
         }
         // A text/plain form sends "html=" and then the page as it is.
         if (id === 'preview') return showApp((await body(req, MAX_HTML * 1.1)).replace(/^html=/, ''));
