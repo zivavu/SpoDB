@@ -50,6 +50,19 @@ Files are compressed first and can take up to about 145 KB each after that. Dele
 
 A `.txt` file that fits in one row is stored as it is, so its track title stays readable. A page can load all the text files of a folder without another request by including `<script type="application/json" data-spodb="/song/"></script>`; the server fills it in. It also adds the link to the playlist and the number of songs in it.
 
+### OpenMosh Lite
+
+`openmosh-lite/site/` is a small version of [OpenMosh](https://github.com/zivavu/OpenMosh). You load a photo or a video, press Mosh until you like the result and save it as a PNG. It has 61 of OpenMosh's effects and takes up about 300 rows. If you don't have a picture handy, it makes album covers for the songs it's stored in.
+
+```powershell
+node src/site.mjs preview openmosh-lite/site
+node src/site.mjs publish "https://open.spotify.com/playlist/..." openmosh-lite/site
+```
+
+Publishing replaces whatever site was in the playlist. The old site's rows stay behind and slow down every visit, so run `compact yes` in the shell afterwards.
+
+The effects are taken straight from OpenMosh's source. To rebuild the page after a change, you need Bun and a checkout of OpenMosh next to this repo (or `OPENMOSH` set to its folder). Then run `bun openmosh-lite/build.ts`.
+
 ### The music player
 
 The site in `chiptune/` plays *In the Hall of the Mountain King* from the titles of fake songs. Try it with `node src/site.mjs preview chiptune`, and publish it by adding `chiptune` after the playlist link.
