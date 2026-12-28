@@ -89,6 +89,14 @@ To run the hub, make a playlist for the list of apps and serve it:
 node src/hub.mjs serve "https://open.spotify.com/playlist/..."
 ```
 
+The hub's front page can live in that playlist too, next to the list of apps. This stores `hub/index.html` there. Run it again after every change to that file:
+
+```powershell
+node src/hub.mjs front "https://open.spotify.com/playlist/..."
+```
+
+Visitors get the hub's own copy if the playlist has no front page, or if Spotify doesn't answer within three seconds when the hub has just started. Don't make the playlist collaborative, because anyone who can add songs to it could then change the hub.
+
 New apps wait in `hub-queue.jsonl` until you review them. The front page says how many there are, and this lists them:
 
 ```powershell
@@ -134,7 +142,7 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
     node src/hub.mjs login "https://open.spotify.com/playlist/..."
     ```
 
-While `HUB_SERVER` is in `.env`, `waiting`, `review` and `remove` work with the hub on the server. You still run them on your computer, because only the Spotify desktop app can paste songs.
+While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. You still run them on your computer, because only the Spotify desktop app can paste songs.
 
 The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, the hub keeps what it reads for five minutes instead of one.
 

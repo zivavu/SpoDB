@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SpoDB } from './db.mjs';
-import { approve, createHub, fileQueue, listApps, listWaiting, outside, packPage, readApp, remember, review } from './hub.mjs';
+import { approve, createHub, fileQueue, listApps, listWaiting, outside, packPage, publishFront, readApp, remember, review } from './hub.mjs';
 import { memoryStore } from './site.mjs';
 import { fetchPlaylist } from './spotify.mjs';
 import { parseLocal } from './uri.mjs';
@@ -15,7 +15,7 @@ const LINK = (id) => `https://open.spotify.com/playlist/${id}?si=abc`;
 
 /** A hub over in-memory playlists. `paste` puts packed songs in one. */
 async function world(options = {}) {
-  const hub = new SpoDB(memoryStore()), playlists = new Map(), sent = [], w = { hub, sent, reads: 0, time: 0 };
+  const hub = new SpoDB(memoryStore()), playlists = new Map(), sent = [], w = { hub, sent, reads: 0, time: 0, openHub: async () => hub };
   w.paste = (id, text) => playlists.set(id, text.split('\n').map(parseLocal));
   w.open = async (id) => {
     w.reads++;
@@ -24,7 +24,7 @@ async function world(options = {}) {
     return new SpoDB({ read: async () => playlists.get(id) }).refresh();
   };
   const server = createServer(createHub({
-    openHub: async () => hub, openApp: w.open, now: () => w.time,
+    openHub: () => w.openHub(), openApp: w.open, now: () => w.time,
     queue: { waiting: () => sent, send: async (app) => sent.push(app) }, ...options,
   }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -125,6 +125,41 @@ run('the reader is there even when Spotify is not', async (w) => {
   assert.equal(reply.status, 200);
   assert.ok(html.includes('<title>SpoDB Reader</title>') && html.includes('http-equiv="Content-Security-Policy"'));
   assert.equal(reply.headers.get('content-security-policy'), "frame-ancestors 'none'");
+});
+
+run('the front page comes from the playlist, or from the hub when that fails', async (w) => {
+  const front = async () => (await w.get('/')).text();
+  const own = await front();
+  assert.ok(own.includes('So is this list.') && !own.includes('So is this page.'));
+
+  await approve(w.hub, { id: 'one', version: 'x', songs: 1, name: 'A', by: '' });
+  assert.equal(await publishFront(w.hub), true);
+  assert.equal(await publishFront(w.hub), false);
+  w.time += 61_000;
+  const reply = await w.get('/'), html = await reply.text();
+  assert.ok(html.includes('So is this page.'));
+  const nonce = reply.headers.get('content-security-policy').match(/'nonce-([^']+)'/)[1];
+  assert.ok(html.includes(`<script nonce="${nonce}">`) && !html.includes('<script>'));
+  assert.equal((await (await w.get('/api/apps')).json()).length, 1, 'the apps are still listed');
+
+  // The last copy stays while Spotify is down or slow.
+  for (const trouble of [async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
+    w.openHub = trouble;
+    w.time += 61_000;
+    assert.ok((await front()).includes('So is this page.'));
+  }
+}, { patience: 50 });
+
+run('a hub that never reached Spotify still opens', async (w) => {
+  w.openHub = () => new Promise(() => {});
+  assert.ok((await (await w.get('/')).text()).includes('So is this list.'));
+}, { patience: 50 });
+
+run('a damaged front page does not hide the apps', async (w) => {
+  await approve(w.hub, { id: 'one', version: 'x', songs: 1, name: 'A', by: '' });
+  await w.hub.put('site:/index.html', { br: 'AAAA' });
+  assert.ok((await (await w.get('/')).text()).includes('So is this list.'));
+  assert.equal((await (await w.get('/api/apps')).json()).length, 1);
 });
 
 run('Spotify trouble shows the last copy, then an error, and is not hammered', async (w) => {

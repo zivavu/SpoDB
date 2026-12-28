@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // A gallery of one-page apps, each stored in its author's own playlist. The hub's
-// playlist holds only the list: "app:<playlist id>" -> { name, by, version, songs }.
+// playlist holds the list, "app:<playlist id>" -> { name, by, version, songs }, and
+// the front page, stored like any site.
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -116,6 +117,14 @@ export function listApps(db) {
     .sort((a, b) => b.at - a.at).map(({ at, ...app }) => app);
 }
 
+/** Puts hub/index.html in the hub's playlist. Tells whether anything had to change. */
+export const publishFront = async (db) => (await publish(db, [[PAGE, Buffer.from(page('index'))]])).updated.length > 0;
+
+/** The front page from the hub's playlist, if there is one that can be read. */
+function storedFront(db) {
+  try { return loadSite(db).get(PAGE)?.bytes().toString(); } catch { return undefined; }
+}
+
 export const approve = (db, { id, name, by, version, songs }) => db.put(PREFIX + id, { name, by, version, songs });
 
 const tidy = (text, max, what) => {
@@ -206,10 +215,24 @@ export async function body(req, max) {
  *   grab(address)    -> a public web page as one file; see grab.mjs
  *   onPack(html)     -> called with every page that was packed
  *   addressOf(req)   -> the visitor's IP address
- * The handler's refresh() reads the list of apps again.
+ *   patience         -> how many ms the front page waits for Spotify
+ * The handler's refresh() reads the hub's playlist again.
  */
-export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, keep, log = () => {}, now = Date.now }) {
-  const apps = remember(async () => listApps(await openHub()), { now, keep });
+export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, patience = 3000, keep, log = () => {}, now = Date.now }) {
+  let front;
+  const hub = remember(async () => {
+    const db = await openHub();
+    front = storedFront(db);
+    return listApps(db);
+  }, { now, keep });
+  const apps = () => hub('');
+  /** Spotify being slow or down must not take the front page with it. */
+  const frontPage = async () => {
+    let timer;
+    await Promise.race([apps().catch(() => {}), new Promise((r) => { timer = setTimeout(r, patience); })]);
+    clearTimeout(timer);
+    return front ?? page('index').replace('So is this page.', 'So is this list.');
+  };
   const app = remember((id) => readApp(id, openApp), { now, keep });
   const sent = new Map(), grabbed = new Map();
   let packing = 0, grabbing = 0;
@@ -250,9 +273,9 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
     };
     const json = (value) => send(200, 'application/json', JSON.stringify(value));
     const showApp = (content, headers) => send(200, 'text/html', content, { 'Content-Security-Policy': APP_POLICY, ...headers });
-    const show = (status, name, fields = {}) => {
+    const show = (status, source, fields = {}) => {
       const nonce = randomBytes(16).toString('base64');
-      const html = page(name).replace(/\{\{(\w+)\}\}/g, (_, key) => escape(fields[key] ?? '')).replaceAll('<script>', `<script nonce="${nonce}">`);
+      const html = source.replace(/\{\{(\w+)\}\}/g, (_, key) => escape(fields[key] ?? '')).replaceAll('<script>', `<script nonce="${nonce}">`);
       send(status, 'text/html', html, {
         'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
       });
@@ -270,7 +293,7 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
     const [, route, id = '', more] = pathname.split('/');
     const get = req.method === 'GET' || req.method === 'HEAD';
     try {
-      if (get && pathname === '/') return show(200, 'index');
+      if (get && pathname === '/') return show(200, await frontPage());
       // The reader brings its own rules, which the pages it opens have to share.
       if (get && pathname === '/reader') return send(200, 'text/html', reader(), { 'Content-Security-Policy': "frame-ancestors 'none'" });
       if (get && pathname === '/api/apps') return json((await apps()).map(({ version, ...rest }) => rest));
@@ -278,7 +301,7 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
       if (get && pathname === '/api/waiting') return json({ waiting: queue.waiting().length });
       if (get && route === 'app' && more === undefined) {
         const { name, by, songs } = await approved(id);
-        return show(200, 'app', { id, name, by: by && `by ${by}`, songs });
+        return show(200, page('app'), { id, name, by: by && `by ${by}`, songs });
       }
       if (get && route === 'raw' && more === undefined) return showApp((await approved(id)).page);
       if (req.method === 'POST' && route === 'api') {
@@ -319,11 +342,11 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
       if (e.close) res.setHeader('Connection', 'close');
       if (!e.visible) res.setHeader('Retry-After', String(e.retryAfter || 5));
       if (route === 'api') return send(status, 'application/json', JSON.stringify({ error: message }));
-      show(status, 'message', { message });
+      show(status, page('message'), { message });
     }
   }
   const handler = (req, res) => void answer(req, res).catch((e) => { log(e.message); res.destroy(); });
-  return Object.assign(handler, { refresh: () => apps('', { fresh: true }) });
+  return Object.assign(handler, { refresh: () => hub('', { fresh: true }) });
 }
 
 export function listen(handler, port, log) {
@@ -339,12 +362,13 @@ export function listen(handler, port, log) {
 
 const USAGE = `Usage:
   node src/hub.mjs preview                          try the hub without Spotify
+  node src/hub.mjs front <hub playlist>             put the hub's front page in its playlist (--manual to paste yourself)
   node src/hub.mjs serve <hub playlist>             run the hub
   node src/hub.mjs waiting                          list the apps that wait for review
   node src/hub.mjs review <hub playlist>            approve or reject apps people sent (--manual to paste yourself)
   node src/hub.mjs remove <hub playlist> <playlist> take an app off the hub
   node src/hub.mjs login <hub playlist>             sign a hub on a server in to Spotify
-With HUB_SERVER and HUB_KEY set, here or in .env, waiting, review and remove work with the hub on that server.`;
+With HUB_SERVER and HUB_KEY set, here or in .env, front, waiting, review and remove work with the hub on that server.`;
 
 /** Everything in memory. Whatever you packed last is in every playlist you link to, and is approved at once. */
 export async function previewHub(log = () => {}) {
@@ -357,6 +381,7 @@ export async function previewHub(log = () => {}) {
   };
   await example('exampleMusic1', 'None of these songs exist', 'chiptune');
   await example('exampleMosh1', 'OpenMosh Lite', 'openmosh-lite/site');
+  await publishFront(hub);
   let last = new SpoDB(memoryStore());
   return createHub({
     log, keep: 0, openHub: async () => hub,
@@ -421,6 +446,11 @@ async function main(argv) {
   } else if (command === 'serve' && target) {
     const { open, openOther } = await connect(target, { readOnly: true, log });
     await listen(createHub({ openHub: open, openApp: openOther, queue, log }), port, log);
+  } else if (command === 'front' && target) {
+    const { db } = await connect(target, { manual, log });
+    const changed = await publishFront(db);
+    await remote()?.refresh();
+    log(changed ? `The front page is in the playlist, as ${db.rows(`site:${PAGE}`).length} songs. The hub shows it within a minute.` : 'Already up to date.');
   } else if (command === 'waiting') {
     log(listWaiting(await (remote()?.queue ?? queue).waiting()));
   } else if (command === 'review' && target) {

@@ -18,10 +18,10 @@ primary_region = "fra"
     soft_limit = 50
     hard_limit = 100
 
-  # This page doesn't touch Spotify.
+  # This address doesn't touch Spotify.
   [[http_service.checks]]
     method = "GET"
-    path = "/"
+    path = "/api/waiting"
     interval = "60s"
     timeout = "5s"
     grace_period = "15s"
