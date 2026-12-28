@@ -97,4 +97,4 @@ To undo it, run `restore backups/<file>`. It only adds back the rows that are mi
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs experiment/probe.test.mjs`
+To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`

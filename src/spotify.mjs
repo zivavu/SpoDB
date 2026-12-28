@@ -16,7 +16,7 @@ export function playlistId(input) {
   return m[1];
 }
 
-async function request(token, url, fetchImpl = fetch, options = {}) {
+export async function request(token, url, fetchImpl = fetch, options = {}) {
   // The token must only ever go to Spotify, whatever "next" says.
   if (new URL(url).origin !== API) throw new Error(`Unexpected next-page host: ${url}`);
   const res = await fetchImpl(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });

@@ -54,6 +54,23 @@ node experiment/probe.mjs api "https://open.spotify.com/playlist/..."
 
 It asks only for read access to your playlists, and the token is never saved.
 
+## 4. Can you read someone else's playlist?
+
+A site hub would need this. You need a second Spotify account, such as a friend's, and the `SPOTIFY_CLIENT_ID` from step 3.
+
+1. Get five test rows. They go on your clipboard and into `experiment/results/other-account-rows.txt`, so you can send them to your friend:
+
+```powershell
+node experiment/other-account.mjs rows
+```
+
+2. On the other account, make an empty playlist in the Spotify desktop app, paste the rows into it and make the playlist public. Don't add your own account as a collaborator, or the test proves nothing.
+3. Sign in with your own account and check the playlist:
+
+```powershell
+node experiment/other-account.mjs check "https://open.spotify.com/playlist/..."
+```
+
 ## Reading the results
 
 | Status | Meaning |
@@ -64,4 +81,4 @@ It asks only for read access to your playlists, and the token is never saved.
 
 `check` and `api` always use the most recent run. Full results are in `experiment/results/<run>.json`.
 
-Tests: `node --test experiment/probe.test.mjs`
+Tests: `node --test experiment/probe.test.mjs experiment/other-account.test.mjs`
