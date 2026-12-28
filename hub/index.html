@@ -70,6 +70,12 @@
   .link { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.75rem; width: 100%; }
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem 1.25rem; width: 100%; }
   .fields .wide { grid-column: 1 / -1; }
+  #picture { display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: 1.25rem; align-items: center; width: 100%; }
+  #picture img { width: 100%; max-height: 14rem; object-fit: contain; background: var(--ink); border-radius: 3px; }
+  fieldset { border: 0; padding: 0; display: grid; gap: 0.4rem; }
+  legend { font-weight: 700; padding: 0; margin-bottom: 0.4rem; }
+  fieldset label { display: flex; gap: 0.6rem; align-items: center; font-weight: 400; width: auto; }
+  fieldset input { accent-color: var(--ground); width: 1.1rem; height: 1.1rem; }
   .mix { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1.5rem 2.5rem; width: 100%; margin-top: 0.4rem; }
   .mix > div { display: grid; gap: 0.9rem; align-content: start; justify-items: start; }
   #copy { font-size: 1.375rem; padding: 0.7rem 1.6rem; }
@@ -108,7 +114,7 @@
     .tape b { font-size: 1.5rem; padding: 0; }
     .tape b small { display: block; margin: 0; }
     .steps > li { grid-template-columns: 1fr; gap: 0.5rem; }
-    .mix { grid-template-columns: minmax(0, 1fr); }
+    .mix, #picture { grid-template-columns: minmax(0, 1fr); }
     .fields, .link { grid-template-columns: 1fr; justify-items: start; }
   }
 </style>
@@ -127,7 +133,7 @@
       <h2>Add your app</h2>
       <ol class="steps">
         <li><div>
-          <h3>Add your page</h3>
+          <h3>Add a page or a picture</h3>
           <p>Paste a link to your site, or HTML with its scripts and styles inside. Images, fonts and popular CDNs work, but loading data from a server doesn't.</p>
           <form id="grab" class="link">
             <label>Link to your website <input type="text" name="address" inputmode="url" autocomplete="url" placeholder="https://"></label>
@@ -135,12 +141,22 @@
           </form>
           <p class="said" id="grabbed" role="status" hidden></p>
           <div id="missing" role="status" hidden><p>These files couldn't come along, so parts of the page may not work:</p><ul></ul></div>
-          <label>Or paste the HTML <textarea id="html" spellcheck="false" autocomplete="off"></textarea></label>
+          <div id="picture" hidden>
+            <img alt="Your picture, as it will look on the hub">
+            <div>
+              <fieldset><legend>How many songs is it worth?</legend><div id="sizes"></div></fieldset>
+              <p class="soft" id="still" hidden>It's too big to keep moving, so only the first frame fits.</p>
+            </div>
+          </div>
+          <label id="code">Or paste the HTML <textarea id="html" spellcheck="false" autocomplete="off"></textarea></label>
           <div class="row">
             <button id="pack">Turn it into songs</button>
             <button id="try" class="plain">Try it first</button>
             <button id="pick" class="plain">Open a file</button>
+            <button id="snap" class="plain">Add a picture</button>
+            <button id="unsnap" class="plain" hidden>Take the picture out</button>
             <input id="file" type="file" accept=".html,.htm,text/html" hidden>
+            <input id="photo" type="file" accept="image/*" hidden>
           </div>
           <p class="said" id="packed" role="status"></p>
           <div id="blocked" role="status" hidden><p>These won't load on the hub, so put them inside your page:</p><ul></ul></div>
@@ -267,10 +283,80 @@
     list.classList.toggle('dealt', !!all.length);
   }
   tracks();
-  $('html').oninput = () => { songs = null; tracks(); $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
+  const reset = () => { songs = null; tracks(); $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
+  $('html').oninput = () => { setPicture(null); reset(); };
   $('pick').onclick = () => $('file').click();
+
+  // A picture is made smaller here, so the original never leaves the computer. That also drops
+  // what a camera adds to it, like where it was taken.
+  const MOST = 149_800; // bytes that fit in 999 songs
+  let picture = null;
+  const songsFor = (bytes) => Math.ceil((9 + Math.ceil(bytes / 3) * 4) / 200);
+  const asUrl = (blob) => new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = fail; r.readAsDataURL(blob); });
+  async function shrink(image, side, quality) {
+    for (let scale = Math.min(1, side / Math.max(image.width, image.height)); ; scale *= 0.8) {
+      const canvas = el('canvas', '', { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) });
+      const pen = canvas.getContext('2d');
+      pen.imageSmoothingQuality = 'high';
+      pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const save = (type, q) => new Promise((done) => canvas.toBlob(done, type, q));
+      for (let q = quality; q > 0.45; q -= 0.1) {
+        let blob = await save('image/webp', q);
+        // Safari can't write WebP, and JPEG has no transparency.
+        if (blob?.type !== 'image/webp') {
+          pen.globalCompositeOperation = 'destination-over';
+          pen.fillStyle = '#fff';
+          pen.fillRect(0, 0, canvas.width, canvas.height);
+          blob = await save('image/jpeg', q);
+        }
+        if (blob && blob.size <= MOST) return blob;
+      }
+    }
+  }
+  function setPicture(sizes) {
+    picture = sizes && sizes[Math.min(1, sizes.length - 1)];
+    $('picture').hidden = $('unsnap').hidden = !sizes;
+    $('code').hidden = $('try').hidden = $('pick').hidden = !!sizes;
+    $('snap').textContent = sizes ? 'Pick another' : 'Add a picture';
+    if (!sizes) return;
+    const show = () => { document.querySelector('#picture img').src = picture.url; };
+    $('sizes').replaceChildren(...sizes.map((size) => {
+      const label = el('label'), input = el('input', '', { type: 'radio', name: 'size', checked: size === picture });
+      input.onchange = () => { reset(); picture = size; show(); };
+      label.append(input, `${size.name}, about ${count(songsFor(size.blob.size))}`);
+      return label;
+    }));
+    show();
+  }
+  async function snap(file) {
+    if (!file) return;
+    say('packed', 'Making it smaller');
+    try {
+      const moving = file.type === 'image/gif', image = await createImageBitmap(file), side = Math.max(image.width, image.height);
+      const sizes = moving && file.size <= MOST ? [{ name: 'As it is', blob: file }] : [];
+      if (!sizes.length) {
+        for (const [name, most, quality, before] of [['Small', 480, 0.7, 0], ['Medium', 960, 0.75, 480], ['Large', 1600, 0.8, 960]]) {
+          if (side > before) sizes.push({ name, blob: await shrink(image, most, quality) });
+        }
+      }
+      for (const size of sizes) size.url = await asUrl(size.blob);
+      $('html').value = '';
+      $('html').dispatchEvent(new Event('input'));
+      setPicture(sizes);
+      $('still').hidden = !(moving && file.size > MOST);
+    } catch { say('packed', "Your browser can't open that picture. Try a JPG or PNG.", true); }
+  }
+  $('snap').onclick = () => $('photo').click();
+  $('photo').onchange = () => { snap($('photo').files[0]); $('photo').value = ''; };
+  $('unsnap').onclick = () => $('html').dispatchEvent(new Event('input'));
+  document.addEventListener('paste', (e) => {
+    const file = [...e.clipboardData.files].find((f) => f.type.startsWith('image/'));
+    if (file) { e.preventDefault(); snap(file); }
+  });
+
   async function load(file) {
     if (!file) return;
+    if (file.type.startsWith('image/')) return snap(file);
     $('html').value = await file.text();
     $('html').dispatchEvent(new Event('input'));
     say('packed', `Opened ${file.name}.`);
@@ -298,18 +384,18 @@
     } catch (err) { say('grabbed', err.message, true); } finally { $('fetch').disabled = false; }
   };
 
-  const missing = () => { if ($('html').value.trim()) return false; say('packed', 'Add your page first.', true); $('html').focus(); return true; };
+  const missing = () => { if ($('html').value.trim()) return false; say('packed', 'Add a page or a picture first.', true); $('html').focus(); return true; };
   $('pack').onclick = async () => {
-    if (missing()) return;
-    const html = $('html').value;
+    if (!picture && missing()) return;
+    const html = $('html').value, sent = picture;
     $('pack').disabled = true;
     say('packed', 'Packing');
     try {
-      const packed = await call('pack', html);
-      if ($('html').value !== html) return say('packed', 'The page changed while it was packing. Try again.', true);
+      const packed = await (sent ? call('picture', sent.blob) : call('pack', html));
+      if ($('html').value !== html || picture !== sent) return say('packed', 'It changed while it was packing. Try again.', true);
       songs = packed;
       tracks();
-      say('packed', `Your page is ${count(songs.songs)}.`);
+      say('packed', `Your ${sent ? 'picture' : 'page'} is ${count(songs.songs)}.`);
       $('blocked').hidden = !songs.blocked.length;
       $('blocked').lastChild.replaceChildren(...songs.blocked.map((address) => el('li', address)));
       $('copy').textContent = `Copy ${count(songs.songs)}`;

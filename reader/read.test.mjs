@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SpoDB } from '../src/db.mjs';
+import { packPicture } from '../src/hub.mjs';
 import { encodeWrite } from '../src/log.mjs';
 import { fillIn, loadSite, memoryStore, publish, readFolder } from '../src/site.mjs';
 import { toLink, toUri } from '../src/uri.mjs';
@@ -65,6 +66,13 @@ test("a site's own files go inside its pages", async () => {
   assert.equal(find(got.files, 'sub', '/index.html').path, '/sub/index.html');
   assert.equal(find(got.files, '../', '/sub/index.html').path, '/index.html');
   assert.equal(find(got.files, '//x.example/i.png'), null);
+});
+
+test('a playlist with one picture opens as a picture', async () => {
+  const { songs, text } = await packPicture(Buffer.from('GIF89a and the rest'));
+  const got = read(text), file = got.files.get('/image.gif');
+  assert.deepEqual([got.songs, file.type], [songs, 'image/gif']);
+  assert.ok(standalone(got, file).includes(`src="data:image/gif;base64,${Buffer.from('GIF89a and the rest').toString('base64')}"`));
 });
 
 test('the built file is up to date and asks for nothing from outside', () => {

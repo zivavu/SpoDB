@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -32,7 +33,7 @@ async function world(options = {}) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
   w.get = (path) => fetch(base + path);
-  w.post = (path, body, headers = { origin: base }) => fetch(base + path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers });
+  w.post = (path, body, headers = { origin: base }) => fetch(base + path, { method: 'POST', body: typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body), headers });
   w.close = () => { server.close(); server.closeAllConnections(); };
   return w;
 }
@@ -71,6 +72,26 @@ test('unchecked apps are listed with their commands', () => {
   assert.match(list, /\n\nTo review all of them: node src\/hub\.mjs review$/);
   assert.deepEqual(onlyApp([{ id: 'one' }, { id: 'two' }], LINK('two')), [{ id: 'two' }]);
   assert.throws(() => onlyApp([{ id: 'one' }], LINK('two')), /nothing to check/);
+});
+
+run('a picture goes in and comes out unchanged', async (w) => {
+  const noise = randomBytes(5000);
+  const webp = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8 '), noise]), png = Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), noise]);
+  const packed = await (await w.post('/api/picture', webp)).json();
+  assert.ok(packed.songs > 20 && packed.songs < 40, `${packed.songs} songs`);
+  w.paste('one', packed.text);
+  assert.equal((await w.post('/api/submit', { link: LINK('one'), name: 'Cat' })).status, 200);
+  const shown = async () => (await w.get('/raw/one')).text();
+  assert.ok((await shown()).includes(`src="data:image/webp;base64,${webp.toString('base64')}"`));
+
+  // Another one pasted below it, of another type.
+  w.paste('one', `${packed.text}\n${(await (await w.post('/api/picture', png)).json()).text}`);
+  w.time += 61_000;
+  assert.ok((await shown()).includes(`src="data:image/png;base64,${png.toString('base64')}"`));
+
+  for (const bad of ['<svg/>', HTML, '']) assert.equal((await w.post('/api/picture', Buffer.from(bad))).status, 400);
+  const huge = Buffer.concat([webp, randomBytes(150_000)]);
+  assert.match((await (await w.post('/api/picture', huge)).json()).error, /That picture would take 1\d{3} songs/);
 });
 
 run('a changed app shows its new version, and has to be checked again', async (w) => {
@@ -122,7 +143,7 @@ run('sending explains what is wrong', async (w) => {
   const send = async (input) => { const r = await w.post('/api/submit', { name: 'A', ...input }); return [r.status, (await r.json()).error]; };
   for (const [input, status, words] of [
     [{ link: 'nope' }, 400, /playlist link/], [{ link: LINK('half'), name: ' ' }, 400, /name/], [{ link: LINK('half'), name: 'x'.repeat(61) }, 400, /60/],
-    [{ link: LINK('half') }, 422, /missing/], [{ link: LINK('empty') }, 422, /no app/], [{ link: LINK('gone') }, 404, /public/],
+    [{ link: LINK('half') }, 422, /missing/], [{ link: LINK('empty') }, 422, /no page or picture/], [{ link: LINK('gone') }, 404, /public/],
   ]) {
     const [got, error] = await send(input);
     assert.equal(got, status, error);

@@ -1,3 +1,4 @@
+import { PICTURE } from '../../src/picture.mjs';
 import { find, readSongs, standalone } from './read.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -53,7 +54,7 @@ function list() {
   $('files').replaceChildren(...[...site.files.values()].map((file) => {
     const row = el('li', ''), bytes = (() => { try { return file.bytes(); } catch { return null; } })();
     row.append(el('b', file.path), el('span', bytes ? `${count(file.songs.length)}, ${count(bytes.length, 'byte')}` : 'Damaged'));
-    if (bytes && file.type === 'text/html') row.append(el('button', 'Open', { className: 'plain', onclick: () => show(file) }));
+    if (bytes && /^(text\/html$|image\/)/.test(file.type)) row.append(el('button', 'Open', { className: 'plain', onclick: () => show(file) }));
     if (bytes) row.append(el('button', 'Save', { className: 'plain', onclick: () => save(file.path.split('/').pop(), file.type, bytes) }));
     return row;
   }));
@@ -70,7 +71,7 @@ async function read(input) {
   try { found = readSongs(input, await words); } catch { return say("Those songs can't be read. Copy them from Spotify again."); }
   if (!found.songs) return say('There are no SpoDB songs in there. In Spotify, click a song in the playlist first, then press Ctrl+A and Ctrl+C.');
   const lost = found.missing.reduce((n, m) => n + m.lost, 0);
-  const index = found.files.get('/index.html');
+  const index = found.files.get('/index.html') ?? [...found.files.values()].find((f) => PICTURE.test(f.path));
   if (!found.files.size && !found.values.length) {
     return say(lost ? `${count(found.songs)} read, but ${lost} more are missing. Scroll to the end of the playlist in Spotify so that all of it loads, then copy everything again.`
       : found.missing.length ? 'Some of these songs were changed, so nothing in them can be read.' : 'This playlist is empty. Everything in it was deleted.');

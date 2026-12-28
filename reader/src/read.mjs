@@ -1,5 +1,6 @@
 // Turns songs copied out of Spotify back into the files and values they hold.
 import { replay } from '../../src/log.mjs';
+import { picturePage } from '../../src/picture.mjs';
 import { parseLocal } from '../../src/uri.mjs';
 import { unbrotli } from './brotli.mjs';
 
@@ -75,6 +76,7 @@ const SLOT = /^<script type="application\/json"[^>]* data-spodb="([^"]+)"/;
 
 /** A stored page that works by itself: files of the site go inside, and it gets the data it asks for. */
 export function standalone(site, file) {
+  if (file.type.startsWith('image/')) return picturePage(file.type, toBase64(file.bytes()));
   const inside = (found, from) => {
     if (found.type !== 'text/css') return `data:${found.type};base64,${toBase64(found.bytes())}`;
     const css = decode(found.bytes()).replace(STYLE_URL, (whole, a, b, c) => {

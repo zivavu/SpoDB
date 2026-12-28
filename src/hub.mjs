@@ -17,8 +17,9 @@ import { FIELD_BYTES, MAX_CHUNKS, encodeWrite } from './log.mjs';
 import { remoteHub } from './remote.mjs';
 import { fillIn, loadSite, memoryStore, publish, readFolder } from './site.mjs';
 import { authorize, playlistId, session } from './spotify.mjs';
+import { PICTURE, picturePage, pictureType } from './picture.mjs';
 import { removeOld } from './tidy.mjs';
-import { toUri } from './uri.mjs';
+import { parseLocal, toUri } from './uri.mjs';
 
 const compress = promisify(brotliCompress);
 const PREFIX = 'app:';
@@ -75,11 +76,22 @@ export async function packPage(html) {
   if (!/<[a-z!]/i.test(html)) throw problem(400, "That doesn't look like HTML. Paste the whole page, tags included.");
   const bytes = Buffer.from(html);
   if (bytes.length > MAX_HTML) throw problem(400, 'That page is over 2 MB. Try making it smaller.');
+  return { ...(await packFile(PAGE, bytes, 'page')), blocked: outside(html).blocked };
+}
+
+/** The songs to paste for a picture. */
+export async function packPicture(bytes) {
+  const type = pictureType(bytes);
+  if (!type) throw problem(400, "That isn't a picture the hub can store. Try a JPG, PNG, WebP or GIF.");
+  return { ...(await packFile(`/image.${type}`, bytes, 'picture')), blocked: [] };
+}
+
+async function packFile(path, bytes, what) {
   const value = { br: (await compress(bytes)).toString('base64') };
   const needs = Math.ceil(JSON.stringify(value).length / FIELD_BYTES);
-  if (needs > MAX_CHUNKS) throw problem(400, `That page would take ${needs} songs, and the limit is ${MAX_CHUNKS}. Try making it smaller.`);
-  const { rows } = encodeWrite({ key: `site:${PAGE}`, value, seq: 1 });
-  return { songs: rows.length, text: rows.map(toUri).join('\n'), blocked: outside(html).blocked };
+  if (needs > MAX_CHUNKS) throw problem(400, `That ${what} would take ${needs} songs, and the limit is ${MAX_CHUNKS}. Try making it smaller.`);
+  const { rows } = encodeWrite({ key: `site:${path}`, value, seq: 1 });
+  return { songs: rows.length, text: rows.map(toUri).join('\n') };
 }
 
 /** Changes whenever any file of the site does. */
@@ -92,6 +104,13 @@ export function siteVersion(site) {
   return hash.digest('base64url');
 }
 
+/** A new picture can be pasted below the old one, and be of another type. */
+function newestPicture(db) {
+  const last = (key) => Math.max(...db.rows(key).map((r) => r.position));
+  const keys = db.scan('site:/image.').map(([key]) => key).filter((key) => PICTURE.test(key.slice(5)));
+  return keys.sort((a, b) => last(b) - last(a))[0]?.slice(5);
+}
+
 /** Checks the app in a playlist and gets it ready to show. */
 export async function readApp(id, open) {
   let db;
@@ -101,15 +120,16 @@ export async function readApp(id, open) {
     throw e;
   }
   const { rows: songs, brokenWrites } = db.stats();
-  if (!db.has(`site:${PAGE}`)) {
+  const path = db.has(`site:${PAGE}`) ? PAGE : newestPicture(db);
+  if (!path) {
     if (brokenWrites) throw problem(422, `Some songs are missing. Spotify has ${songs} so far. If you just pasted them, wait a moment and try again. Otherwise clear the playlist and paste the whole list again.`);
-    throw problem(422, "There's no app in that playlist. Paste the songs from step 2 into it first.");
+    throw problem(422, "There's no page or picture in that playlist. Paste the songs from step 2 into it first.");
   }
   try {
     const site = loadSite(db);
-    const file = site.get(PAGE);
+    const file = site.get(path);
     if (file.bytes().length > MAX_HTML) throw new Error('Too big');
-    const page = fillIn(file, site, { playlist: `https://open.spotify.com/playlist/${id}`, songs }).bytes();
+    const page = path !== PAGE ? Buffer.from(picturePage(file.type, file.bytes().toString('base64'))) : fillIn(file, site, { playlist: `https://open.spotify.com/playlist/${id}`, songs }).bytes();
     return { id, songs, version: siteVersion(site), page };
   } catch { throw problem(422, "The app in that playlist can't be unpacked. Clear the playlist and paste the songs again."); }
 }
@@ -220,15 +240,17 @@ export function visitorOf(address = '') {
   return isIPv6(ip) ? [...ip.split('::')[0].split(':'), 0, 0, 0, 0].slice(0, 4).join(':') : ip;
 }
 
-export async function body(req, max) {
+export const body = async (req, max) => (await bodyBytes(req, max)).toString();
+
+async function bodyBytes(req, max) {
   const parts = [];
   let size = 0;
   for await (const part of req) {
     size += part.length;
-    if (size > max) throw problem(413, 'That page is over 2 MB. Try making it smaller.', { close: true });
+    if (size > max) throw problem(413, 'That is over 2 MB. Try making it smaller.', { close: true });
     parts.push(part);
   }
-  return Buffer.concat(parts).toString();
+  return Buffer.concat(parts);
 }
 
 /**
@@ -238,7 +260,7 @@ export async function body(req, max) {
  *   playlists()      -> { front, list }: the ids of those two, for links
  *   queue            -> see queueOf()
  *   grab(address)    -> a public web page as one file; see grab.mjs
- *   onPack(html)     -> called with every page that was packed
+ *   onPack(packed)   -> called with the songs of every page and picture that was packed
  *   addressOf(req)   -> the visitor's IP address
  *   patience         -> how many ms the front page waits for Spotify
  * The handler's refresh(id) reads both again, and that app. Its has(id) tells whether the list has an app.
@@ -346,11 +368,11 @@ export function createHub({ openHub, openList = openHub, openApp, playlists = ()
         // would hide the origin of the hub's own form too.)
         if (req.headers.origin && new URL(req.headers.origin === 'null' ? 'null:' : req.headers.origin).host !== req.headers.host) throw problem(403, 'Use the form on the hub.');
         if (!req.headers.origin && id === 'preview') throw problem(403, 'Use the form on the hub.');
-        if (id === 'pack') {
-          const html = await body(req, MAX_HTML);
+        if (id === 'pack' || id === 'picture') {
+          const bytes = await bodyBytes(req, MAX_HTML);
           if (packing >= 3) throw problem(503, 'The hub is busy. Try again in a moment.');
           packing++;
-          try { const packed = await packPage(html); await onPack?.(html); return json(packed); } finally { packing--; }
+          try { const packed = await (id === 'pack' ? packPage(bytes.toString()) : packPicture(bytes)); await onPack?.(packed); return json(packed); } finally { packing--; }
         }
         if (id === 'grab') {
           const address = await body(req, 5000);
@@ -430,7 +452,11 @@ export async function previewHub(log = () => {}) {
   return createHub({
     log, keep: 0, openHub: async () => hub,
     openApp: async (id) => (stored.has(id) ? stored : stored.set(id, last)).get(id),
-    onPack: async (html) => { await publish(last = new SpoDB(memoryStore()), [[PAGE, Buffer.from(html)]]); },
+    onPack: async ({ text }) => {
+      const store = memoryStore();
+      await store.append(text.split('\n').map(parseLocal), () => {});
+      last = await new SpoDB(store).refresh();
+    },
     queue: memoryQueue(),
   });
 }

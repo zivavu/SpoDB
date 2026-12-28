@@ -30,7 +30,7 @@ export class SpoDB {
   /** The rows a value is stored in. */
   rows(key) {
     const w = this.has(key) && this.#state.latest.get(key);
-    return w ? Array.from({ length: w.total }, (_, i) => ({ title: w.chunks.get(i), duration: w.seq })) : [];
+    return w ? Array.from({ length: w.total }, (_, i) => ({ title: w.chunks.get(i), duration: w.seq, position: w.position })) : [];
   }
   stats() { return { ...this.#state.stats }; }
 

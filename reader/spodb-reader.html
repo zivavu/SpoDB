@@ -276,6 +276,25 @@ function replay(rows) {
 
 return { FIELD_BYTES, MAX_CHUNKS, checkKey, chunk, encodeWrite, replay };
 })();
+const $picture = (() => {
+// A playlist can hold one picture instead of a website, under the key "site:/image.<type>".
+
+const PICTURE = /^\/image\.(webp|jpg|png|gif)$/;
+
+/** What kind of picture the bytes are, whatever their name says. */
+function pictureType(bytes) {
+  const start = String.fromCharCode(...bytes.subarray(0, 12));
+  if (/^RIFF[^]{4}WEBP/.test(start)) return 'webp';
+  if (start.startsWith('\xff\xd8\xff')) return 'jpg';
+  if (start.startsWith('\x89PNG\r\n\x1a\n')) return 'png';
+  return /^GIF8[79]a/.test(start) ? 'gif' : null;
+}
+
+/** A page with nothing but the picture, no bigger than it is. */
+const picturePage = (type, base64) => `<!DOCTYPE html><meta charset="utf-8"><style>body{margin:0;background:#15173d}img{display:block;width:100vw;height:100vh;object-fit:scale-down}</style><img alt="The picture in this playlist" src="data:${type};base64,${base64}">`;
+
+return { PICTURE, pictureType, picturePage };
+})();
 const $brotli = (() => {
 // Unpacks Brotli (RFC 7932), because Chrome's DecompressionStream cannot.
 // `words` is the format's built-in word list, 122,784 bytes.
@@ -556,6 +575,7 @@ return { unbrotli };
 const $read = (() => {
 // Turns songs copied out of Spotify back into the files and values they hold.
 const { replay } = $log;
+const { picturePage } = $picture;
 const { parseLocal } = $uri;
 const { unbrotli } = $brotli;
 
@@ -631,6 +651,7 @@ const SLOT = /^<script type="application\/json"[^>]* data-spodb="([^"]+)"/;
 
 /** A stored page that works by itself: files of the site go inside, and it gets the data it asks for. */
 function standalone(site, file) {
+  if (file.type.startsWith('image/')) return picturePage(file.type, toBase64(file.bytes()));
   const inside = (found, from) => {
     if (found.type !== 'text/css') return `data:${found.type};base64,${toBase64(found.bytes())}`;
     const css = decode(found.bytes()).replace(STYLE_URL, (whole, a, b, c) => {
@@ -658,6 +679,7 @@ function standalone(site, file) {
 return { toBase64, readSongs, find, standalone };
 })();
 const $ui = (() => {
+const { PICTURE } = $picture;
 const { find, readSongs, standalone } = $read;
 
 const $ = (id) => document.getElementById(id);
@@ -713,7 +735,7 @@ function list() {
   $('files').replaceChildren(...[...site.files.values()].map((file) => {
     const row = el('li', ''), bytes = (() => { try { return file.bytes(); } catch { return null; } })();
     row.append(el('b', file.path), el('span', bytes ? `${count(file.songs.length)}, ${count(bytes.length, 'byte')}` : 'Damaged'));
-    if (bytes && file.type === 'text/html') row.append(el('button', 'Open', { className: 'plain', onclick: () => show(file) }));
+    if (bytes && /^(text\/html$|image\/)/.test(file.type)) row.append(el('button', 'Open', { className: 'plain', onclick: () => show(file) }));
     if (bytes) row.append(el('button', 'Save', { className: 'plain', onclick: () => save(file.path.split('/').pop(), file.type, bytes) }));
     return row;
   }));
@@ -730,7 +752,7 @@ async function read(input) {
   try { found = readSongs(input, await words); } catch { return say("Those songs can't be read. Copy them from Spotify again."); }
   if (!found.songs) return say('There are no SpoDB songs in there. In Spotify, click a song in the playlist first, then press Ctrl+A and Ctrl+C.');
   const lost = found.missing.reduce((n, m) => n + m.lost, 0);
-  const index = found.files.get('/index.html');
+  const index = found.files.get('/index.html') ?? [...found.files.values()].find((f) => PICTURE.test(f.path));
   if (!found.files.size && !found.values.length) {
     return say(lost ? `${count(found.songs)} read, but ${lost} more are missing. Scroll to the end of the playlist in Spotify so that all of it loads, then copy everything again.`
       : found.missing.length ? 'Some of these songs were changed, so nothing in them can be read.' : 'This playlist is empty. Everything in it was deleted.');

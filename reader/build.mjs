@@ -7,7 +7,7 @@ import { deflateRawSync } from 'node:zlib';
 import { APP_POLICY } from '../src/hub.mjs';
 
 const here = (path) => new URL(path, import.meta.url);
-const PARTS = ['../src/uri.mjs', '../src/log.mjs', 'src/brotli.mjs', 'src/read.mjs', 'src/ui.mjs'];
+const PARTS = ['../src/uri.mjs', '../src/log.mjs', '../src/picture.mjs', 'src/brotli.mjs', 'src/read.mjs', 'src/ui.mjs'];
 
 /** What log.mjs takes from Node. The reader never writes, so it only needs checksums. */
 const NODE = `const $node_crypto = {}, $node_zlib = {

@@ -88,6 +88,16 @@ node src/hub.mjs preview
 
 To add an app, you paste its HTML or a link to a public website, and the hub turns it into songs. You copy those, paste them into a new public playlist and send the hub its link. Nobody but the person running the hub needs a Client ID. The app has to be a single page, up to 999 songs long, with its own scripts and styles inside it. It can load images, fonts, styles, sound and video from any https address, and scripts from a few popular CDNs (`SCRIPT_SITES` in `src/hub.mjs`).
 
+It can also be a single picture. The browser shrinks it before sending, which removes things like the location a phone adds to a photo, and lets you choose between three sizes:
+
+| Size | Longest side | Songs for a typical photo |
+|---|---|---|
+| Small | 480 px | 30 to 70 |
+| Medium | 960 px | 65 to 240 |
+| Large | 1600 px | 130 to 700 |
+
+Every 150 bytes of a picture take one song, so the limit of 999 songs is about 150 KB. A GIF keeps moving if it's smaller than that. Bigger ones become a still picture.
+
 With a link, the hub downloads that one page and puts the site's scripts and styles inside it, including JavaScript modules. Images and fonts stay links to the original site. Big sites won't fit in a playlist. Sites that load data from a server while they run won't work, because apps can't use `fetch`. The hub only opens public addresses, so nobody can use it to look around your own network.
 
 The hub's data is split between playlists:
