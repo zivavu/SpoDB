@@ -42,6 +42,9 @@
   #shelf p, .more, .more a { color: var(--card); }
   .more:last-of-type { margin: 0.4rem 0 4rem; }
 
+  footer { color: var(--card); margin-top: 2rem; }
+  footer a { color: inherit; }
+
   .add { background: var(--card); border-radius: 3px; padding: clamp(1.5rem, 5vw, 3.5rem); }
   h2 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1; margin-bottom: 2rem; }
   .steps { list-style: none; padding: 0; counter-reset: step; }
@@ -142,6 +145,7 @@
       </ol>
     </section>
   </main>
+  <footer><p>Something wrong with an app? <a href="https://github.com/zivavu/SpoDB/issues">Report it on GitHub</a>. SpoDB isn't affiliated with Spotify.</p></footer>
 </div>
 <dialog id="preview" aria-label="Your page">
   <form method="dialog"><strong>Your page</strong><button class="plain">Close</button></form>
