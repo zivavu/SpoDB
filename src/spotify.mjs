@@ -30,13 +30,15 @@ export async function request(token, url, fetchImpl = fetch, options = {}) {
 
 /**
  * The whole playlist. `uris` has one entry per item, so its indexes are playlist
- * positions; `rows` has only the local files, each with its position.
+ * positions; `rows` has only the local files, each with its position. Gives up on
+ * playlists with more than `max` items.
  */
-export async function fetchPlaylist(token, id, fetchImpl = fetch) {
+export async function fetchPlaylist(token, id, fetchImpl = fetch, max = Infinity) {
   const uris = [], rows = [];
   let url = `${API}/v1/playlists/${id}/items?limit=100`;
   while (url) {
     const page = await request(token, url, fetchImpl);
+    if (page.total > max) throw Object.assign(new Error(`The playlist has ${page.total} items; the limit is ${max}`), { tooLong: true });
     for (const entry of page.items) {
       const item = entry.item ?? entry.track;
       const position = uris.push(item?.uri ?? null) - 1;
