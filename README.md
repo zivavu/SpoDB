@@ -1,10 +1,10 @@
 # SpoDB
 
-A key-value store that lives in a Spotify playlist. Each row is a made-up "local file" whose title, artist and album hold the data. A toy: do not keep your only copy of anything in it.
+SpoDB is a key-value store that keeps its data in a Spotify playlist. Every row is a made-up "local file", and the data sits in its title, artist and album. It's a toy, so don't keep your only copy of anything in it.
 
 ## Run
 
-Needs Windows, Node 22, the Spotify desktop app, and a Spotify app Client ID ([how to get one](experiment/README.md#3-check-spotifys-servers)).
+You need Windows, Node 22, the Spotify desktop app and a Client ID for a Spotify app ([how to get one](experiment/README.md#3-check-spotifys-servers)).
 
 ```powershell
 $env:SPOTIFY_CLIENT_ID = "your-client-id"
@@ -22,33 +22,35 @@ spodb> del user:1
 spodb> compact
 ```
 
-**Reads** use the Web API. **Writes** cannot, so SpoDB opens the playlist in the desktop app, brings it to the front and presses Ctrl+V, then checks through the API that the rows arrived. If that fails, it asks you to paste. Add `--manual` to always paste yourself. Writing replaces your clipboard, so leave the keyboard and mouse alone for the few seconds it takes.
+SpoDB reads through Spotify's Web API, but the API can't add local files. To write, it opens the playlist in the desktop app, brings the window to the front and presses Ctrl+V for you, then checks through the API that the rows arrived. This takes a few seconds and replaces whatever was on your clipboard, so keep your hands off the keyboard and mouse until it's done. If the paste fails, SpoDB asks you to do it, and with `--manual` you always do.
 
 ## Host a website from it
 
-The files in `site/` can live in the playlist too. Try them locally first, without Spotify:
+You can keep a website in the playlist too. There's a starter one in `site/`, and you can try it locally without Spotify:
 
 ```powershell
 node src/site.mjs preview
 ```
 
-Store them in the playlist. This pastes into Spotify, like any write, and only sends files that changed:
+Next, put it in the playlist. This pastes into Spotify like any other write, and skips files that haven't changed:
 
 ```powershell
 node src/site.mjs publish "https://open.spotify.com/playlist/..."
 ```
 
-Then serve them from the playlist at <http://127.0.0.1:3000>:
+Then serve it from the playlist at <http://127.0.0.1:3000>:
 
 ```powershell
 node src/site.mjs serve "https://open.spotify.com/playlist/..."
 ```
 
-The server only needs read access. It keeps no copy of the site: every request reads the whole playlist from Spotify, so a published change shows on the next reload. It also means each visit costs at least one API request per file, plus one more for every further 100 playlist rows. When Spotify limits the rate or fails, visitors get a 503 page until it answers again. Set `PORT` and `HOST` to listen elsewhere. A page can fetch `/_spodb.json?path=/index.html` to list the rows it is stored in.
+The server only needs read access, and it never keeps a copy of the site. Every request reads the whole playlist from Spotify, so changes show up on the next reload after you publish them. The price is at least one API request for each file a visitor loads, plus another for every further 100 rows in the playlist. If Spotify rate-limits you or goes down, visitors get a 503 page until it's back.
 
-Files are compressed first and can take up to about 145 KB each after that. Deleting a file from the folder removes it from the site on the next publish.
+Set `PORT` and `HOST` if you want the server to listen somewhere else. A page can fetch `/_spodb.json?path=/index.html` to get the list of rows it's stored in.
 
-A `.txt` file that fits in one row is stored as it is, so its track title stays readable. A page can load all the text files of a folder without another request by including `<script type="application/json" data-spodb="/song/"></script>`; the server fills it in. It also adds the link to the playlist and the number of songs in it.
+SpoDB compresses each file before storing it, and the compressed file can be up to about 145 KB. If you delete a file from the folder, the next publish removes it from the site.
+
+A `.txt` file small enough for one row isn't compressed, so you can read it right in the track title. If a page includes `<script type="application/json" data-spodb="/song/"></script>`, the server fills that tag with all the text files from the folder, which saves the page another request. It also adds the link to the playlist and the number of songs in it.
 
 ### OpenMosh Lite
 
@@ -78,21 +80,21 @@ Each file in `chiptune/song/` is one row. Files like `lead-a.txt` hold 16 notes,
 | Album | `spodb1`, put or delete, write id, chunk number, checksum |
 | Duration | sequence number |
 
-The playlist is an append-only log and the highest sequence number wins. A write counts only when all its rows are present and the checksum matches, so readers never see half a value. Rows SpoDB did not write are ignored.
+The playlist is an append-only log, and the row with the highest sequence number wins. SpoDB ignores a write until all its rows are there and the checksum matches, so you never read half a value. It also ignores any rows it didn't write.
 
 ## Compaction
 
-Overwritten and deleted rows stay in the playlist until you run `compact yes`. It removes only rows SpoDB wrote and no longer needs, for good.
+Overwritten and deleted rows stay in the playlist until you run `compact yes`. That permanently removes the rows SpoDB wrote and no longer needs, and nothing else. Plain `compact` only tells you how many there are.
 
-Local files can only be removed by position, so `compact` saves the playlist to `backups/` first, removes a single row as a trial, and re-reads the playlist after every request. If anything looks unexpected, it stops. Do not edit the playlist while it runs. 
+Spotify only lets you remove local files by their position, which makes it easy to delete the wrong thing. So `compact yes` saves the playlist to `backups/`, tries removing a single row, and reads the playlist again after every request. If something doesn't look right, it stops. Don't edit the playlist while it's running.
 
-To undo it, run `restore backups/<file>`. It adds back only the rows that are missing, because Spotify stops to ask when a paste contains items the playlist already has. If you ever see that question, choose "Add new ones". Repeated items in the backup are restored once. Where a key was deleted and compacted since, the backup's value returns.
+To undo it, run `restore backups/<file>`. It only adds back the rows that are missing, because Spotify stops and asks when you paste something the playlist already has. If you do see that question, choose "Add new ones". An item that appears several times in the backup comes back once. If you deleted a key after making the backup and then compacted, restoring brings its old value back.
 
 ## Limits
 
-- Spotify silently cuts each field at 200 UTF-8 bytes ([measured](experiment/README.md)). Keys can be 200 bytes; values are split across rows, up to 999 rows (about 200 KB). The largest value tried on real Spotify is 93 rows.
-- Every refresh and write reads the whole playlist, 100 rows per request.
+- Spotify silently cuts each field at 200 UTF-8 bytes ([measured](experiment/README.md)). A key can be up to 200 bytes. A longer value is split across rows, up to 999 of them (about 200 KB), though the largest one tried on real Spotify took 93.
+- Every refresh and every write reads the whole playlist, 100 rows per request.
 - If two people write the same key at once, the later row wins.
-- Nothing is encrypted, and anyone who can open the playlist can read it.
+- Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-Tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs experiment/probe.test.mjs`
+To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs experiment/probe.test.mjs`

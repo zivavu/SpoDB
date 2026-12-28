@@ -100,7 +100,7 @@ export async function respond(readSite, req, res) {
   } catch {
     // For example a stored file that does not unpack.
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-    res.end('This file is damaged in the playlist. Publish the site again to repair it.');
+    res.end('This file got damaged in the playlist. Publish the site again to fix it.');
   }
 }
 
@@ -122,7 +122,7 @@ async function answer(readSite, req, res) {
     if (read.ms !== undefined) timing = { 'Server-Timing': `spotify;dur=${Math.round(read.ms)}` };
   } catch (e) {
     return send(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': String(e.retryAfter || 5) },
-      'This site is read from Spotify on every visit, and Spotify is not answering right now. Try again in a moment.');
+      "This site loads from Spotify on every visit, and Spotify isn't answering right now. Try again in a moment.");
   }
 
   const { site } = read;

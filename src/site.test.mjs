@@ -138,7 +138,7 @@ test('a rate limit gives 503 and leaves Spotify alone until it is over', async (
       const r = await get('/');
       assert.equal(r.status, 503);
       assert.ok(Number(r.headers['retry-after']) >= 29);
-      assert.match(r.body.toString(), /Spotify is not answering/);
+      assert.match(r.body.toString(), /Spotify isn't answering/);
     }
   });
   assert.equal(reads, 1);
