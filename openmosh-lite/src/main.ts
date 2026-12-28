@@ -20,17 +20,10 @@ function say(text: string, stay = false) {
   if (!stay) hush = setTimeout(() => ($('message').hidden = true), 5000);
 }
 
-// ---- The songs this page came from
+// ---- The songs this page came from, which get the sample covers
 type Track = { title: string; seconds: number };
-let data: { page: Track[]; playlist: string | null; songs: number } = { page: [], playlist: null, songs: 0 };
+let data: { page: Track[] } = { page: [] };
 try { data = JSON.parse($('data').textContent!); } catch { /* opened as a plain file */ }
-if (data.songs) {
-  $('origin').append(`This app is stored in a Spotify playlist as ${data.songs} songs that don't exist. `);
-  // There is no playlist to link to in a preview.
-  if (data.playlist?.startsWith('https://open.spotify.com/playlist/')) {
-    $('origin').append(el('a', { href: data.playlist, target: '_blank', rel: 'noopener' }, 'See the songs'));
-  }
-}
 
 // ---- The chain
 const HIDDEN = new Set(['sync', 'division']); // these need music
