@@ -248,6 +248,13 @@ run('Spotify trouble shows the last copy, then an error, and is not hammered', a
   assert.deepEqual([error.status, error.headers.get('retry-after'), w.reads], [503, '30', reads]);
 });
 
+test('big apps push each other out of memory', async () => {
+  let reads = 0;
+  const get = remember(async () => { reads++; return 60 * 1024 * 1024; }, { weigh: (bytes) => bytes });
+  for (const id of ['a', 'a', 'b', 'b', 'a']) await get(id);
+  assert.equal(reads, 3);
+});
+
 test('visits at the same time share one read', async () => {
   let reads = 0;
   const get = remember(async () => { reads++; await new Promise((r) => setTimeout(r, 5)); return reads; });

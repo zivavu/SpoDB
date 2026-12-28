@@ -25,6 +25,8 @@ const compress = promisify(brotliCompress);
 const PREFIX = 'app:';
 const PAGE = '/index.html';
 const MAX_HTML = 2 * 1024 * 1024;
+/** How many bytes of apps to keep in memory. */
+const MAX_KEPT = 100 * 1024 * 1024;
 /** One full app plus what is left of older versions. */
 const MAX_ITEMS = 2 * MAX_CHUNKS;
 /** How many apps can be up before anyone checks them. */
@@ -159,8 +161,9 @@ const tidy = (text, max, what) => {
  * Remembers results for a minute, since every read counts against one Spotify
  * account. An old result is better than an error while Spotify does not answer.
  */
-export function remember(load, { keep = KEEP_MS, size = 50, now = Date.now } = {}) {
+export function remember(load, { keep = KEEP_MS, size = 50, weigh = () => 0, now = Date.now } = {}) {
   const kept = new Map(), pending = new Map();
+  const tooMuch = () => kept.size > size || [...kept.values()].reduce((sum, { value }) => sum + weigh(value), 0) > MAX_KEPT;
   let blockedUntil = 0;
   return (key = '', { fresh = false } = {}) => {
     const old = kept.get(key);
@@ -172,7 +175,7 @@ export function remember(load, { keep = KEEP_MS, size = 50, now = Date.now } = {
         const value = await load(key);
         kept.delete(key);
         kept.set(key, { value, at: now() });
-        if (kept.size > size) kept.delete(kept.keys().next().value);
+        while (kept.size > 1 && tooMuch()) kept.delete(kept.keys().next().value);
         return value;
       } catch (e) {
         if (e.visible) { kept.delete(key); throw e; }
@@ -281,7 +284,7 @@ export function createHub({ openHub, openList = openHub, openApp, playlists = ()
     clearTimeout(timer);
     return front ?? page('index').replace('So are <a id="front">this page</a> and', 'So is<span id="front"></span>');
   };
-  const app = remember((id) => readApp(id, openApp), { now, keep });
+  const app = remember((id) => readApp(id, openApp), { now, keep, weigh: ({ page }) => page.length });
   const sent = new Map(), grabbed = new Map();
   let packing = 0, grabbing = 0;
 
