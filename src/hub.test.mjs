@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SpoDB } from './db.mjs';
-import { approve, createHub, fileQueue, listApps, listWaiting, outside, packPage, publishFront, readApp, remember, review } from './hub.mjs';
+import { approve, createHub, fileQueue, listApps, listWaiting, onlyApp, outside, packPage, publishFront, readApp, remember, review } from './hub.mjs';
 import { memoryStore } from './site.mjs';
 import { fetchPlaylist } from './spotify.mjs';
 import { parseLocal } from './uri.mjs';
@@ -64,7 +64,10 @@ run('waiting apps are counted for everyone but named only for the owner', async 
   await w.post('/api/submit', { link: LINK('one'), name: 'Rude name', by: 'Ala' });
   assert.equal(await count(), '{"waiting":1}');
   const list = listWaiting([...w.sent, { id: 'old', name: 'B', by: '', songs: 1 }]);
-  assert.match(list, /^2 apps are waiting for review\.\n\nRude name by Ala, \d+ songs?\n  sent      2 Jan 2026.*\n  playlist  https:\/\/open\.spotify\.com\/playlist\/one\n\nB, 1 song\n  playlist /);
+  assert.match(list, /^2 apps are waiting for review\.\n\nRude name by Ala, \d+ songs?\n  sent      2 Jan 2026.*\n  playlist  https:\/\/open\.spotify\.com\/playlist\/one\n  review    node src\/hub\.mjs review "https:\/\/open\.spotify\.com\/playlist\/one"\n\nB, 1 song\n  playlist /);
+  assert.match(list, /\n\nTo review all of them: node src\/hub\.mjs review$/);
+  assert.deepEqual(onlyApp([{ id: 'one' }, { id: 'two' }], LINK('two')), [{ id: 'two' }]);
+  assert.throws(() => onlyApp([{ id: 'one' }], LINK('two')), /No app in that playlist/);
 });
 
 run('an app that changed after approval is not shown', async (w) => {

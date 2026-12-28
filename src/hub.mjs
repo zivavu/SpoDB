@@ -361,7 +361,7 @@ export function listen(handler, port, log) {
 const USAGE = `Usage:
   node src/hub.mjs preview                       try the hub without Spotify
   node src/hub.mjs waiting                       list the apps that wait for review
-  node src/hub.mjs review                        approve or reject them (--manual to paste yourself)
+  node src/hub.mjs review [app playlist]         approve or reject them, or just one (--manual to paste yourself)
   node src/hub.mjs remove <app playlist>         take an app off the hub
   node src/hub.mjs front                         put the front page in the hub's playlist
 A hub on a server (set HUB_SERVER and HUB_KEY, here or in .env):
@@ -392,15 +392,24 @@ export async function previewHub(log = () => {}) {
   });
 }
 
-/** The waiting apps as text, oldest first. */
-export function listWaiting(waiting) {
+/** Only the waiting app in one playlist. */
+export function onlyApp(waiting, link) {
+  const id = playlistId(link), found = waiting.filter((app) => app.id === id);
+  if (!found.length) throw new Error('No app in that playlist is waiting for review. Run "node src/hub.mjs waiting" to see which ones are.');
+  return found;
+}
+
+/** The waiting apps as text, oldest first, each with the command to review it. `list` is for a hub without a server. */
+export function listWaiting(waiting, list = '') {
   if (!waiting.length) return 'Nothing is waiting for review.';
   const apps = waiting.map(({ id, name, by, songs, at }) => [
     `${name}${by && ` by ${by}`}, ${songs} ${songs === 1 ? 'song' : 'songs'}`,
     ...(at ? [`  sent      ${new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`] : []),
     `  playlist  https://open.spotify.com/playlist/${id}`,
+    `  review    node src/hub.mjs review ${list}"https://open.spotify.com/playlist/${id}"`,
   ].join('\n'));
-  return [`${waiting.length} ${waiting.length === 1 ? 'app is' : 'apps are'} waiting for review.`, ...apps].join('\n\n');
+  const all = waiting.length > 1 ? [`To review all of them: node src/hub.mjs review${list && ` ${list.trim()}`}`] : [];
+  return [`${waiting.length} ${waiting.length === 1 ? 'app is' : 'apps are'} waiting for review.`, ...apps, ...all].join('\n\n');
 }
 
 /** Goes through the waiting apps. `ask` puts a question to the reviewer. */
@@ -470,18 +479,22 @@ async function main(argv) {
     await server?.refresh();
     log(changed ? `The front page is in the playlist, as ${db.rows(`site:${PAGE}`).length} songs.` : 'Already up to date.');
   } else if (command === 'waiting') {
-    log(listWaiting(await queue.waiting()));
+    log(listWaiting(await queue.waiting(), server ? '' : '"<playlist with the list>" '));
   } else if (command === 'review' && (server || args[0])) {
     if (server) {
       log(`Reviewing apps sent to ${process.env.HUB_SERVER}`);
       const days = await server.daysLeft();
       if (days < 30) log(days > 0 ? `The server's Spotify sign-in ends in ${days} days. Run "login" to renew it.` : `The server needs signing in to Spotify. Run "login".`);
     }
-    const target = await pickPlaylist(server, 'apps', args[0]);
-    if (!(await queue.waiting()).length) return log('Nothing is waiting for review.');
+    const target = await pickPlaylist(server, 'apps', server ? undefined : args[0]);
+    let waiting = await queue.waiting();
+    if (!waiting.length) return log('Nothing is waiting for review.');
+    // The playlist with the list stands for all of them.
+    const app = args[server ? 0 : 1];
+    if (app && playlistId(app) !== target) waiting = onlyApp(waiting, app);
     const connection = await connect(target, { manual, log });
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
-    try { await review({ ...connection, queue, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
+    try { await review({ ...connection, queue: { ...queue, waiting: () => waiting }, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
   } else if (command === 'remove' && args[server ? 0 : 1]) {
     const app = PREFIX + playlistId(args.at(-1));
     const { db } = await connect(await pickPlaylist(server, 'apps', args[1] && args[0]), { manual, log });

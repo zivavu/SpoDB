@@ -152,7 +152,7 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
 
     Apps on the old list aren't moved, so they need approving again.
 
-While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. It knows its own playlists, so leave them out: `node src/hub.mjs review` is enough. You still run these on your computer, because only the Spotify desktop app can paste songs.
+While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. It knows its own playlists, so leave them out: `node src/hub.mjs review` goes through every waiting app, and with an app's link it shows just that one. You still run these on your computer, because only the Spotify desktop app can paste songs.
 
 The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 3 now, so changes show almost at once, but every visit can cost a few Spotify requests. Raise it if the hub gets busy. Without it, the hub keeps things for five minutes.
 
