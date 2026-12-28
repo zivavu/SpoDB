@@ -180,7 +180,7 @@ node src/hub.mjs front
 
 `review` goes through every waiting app, or just one if you add its link. `remove` needs the app's link too. After changing `hub/index.html`, run `front`, because `flyctl deploy` only updates the hub's own copy. You still run these on your computer, because only the Spotify desktop app can paste songs.
 
-The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 3 now, so changes show almost at once, but every visit can cost a few Spotify requests. Raise it if the hub gets busy. Without it, the hub keeps things for five minutes.
+The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 60 now, and `front`, `review` and `remove` show their changes right away anyway. Raise it if Spotify starts refusing requests. Without it, the hub keeps things for five minutes.
 
 ## Read a playlist offline
 
