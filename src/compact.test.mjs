@@ -43,7 +43,7 @@ test('removes dead rows only, and keeps every value and foreign item', async () 
   assert.equal(await db.compact(quick(saved)), 6);
   assert.deepEqual(db.scan(), before);
   assert.deepEqual(saved, [full]);
-  assert.deepEqual(p.uris.filter((u) => !u?.includes('spodb1')), [SONG, null, 'spotify:local:spodb-zi5m-00:spodb-probe:hello:100', SONG]);
+  assert.deepEqual(p.uris.filter((u) => !u?.includes('spodb2')), [SONG, null, 'spotify:local:spodb-zi5m-00:spodb-probe:hello:100', SONG]);
   assert.equal(db.stats().deadRows, 0);
   assert.equal(p.requests[0].length, 1);
   assert.equal(await db.compact(quick()), 0);

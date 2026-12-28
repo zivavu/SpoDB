@@ -2,8 +2,10 @@
 //
 //   artist    key
 //   title     a chunk of the value, as JSON text
-//   album     "spodb1 <p|d> <write id> <chunk>/<chunks> <crc32>"
+//   album     "spodb2 <p|d> <write id> <chunk>/<chunks> <crc32>", chunks count from 1
 //   duration  sequence number, the same for every row of a write
+//
+// Rows that say "spodb1" are the same, except that their chunks count from 0.
 //
 // Spotify silently cuts each text field at 200 UTF-8 bytes, so sizes are
 // enforced here and the checksum covers the whole write. A write counts only
@@ -16,7 +18,7 @@ export const FIELD_BYTES = 200;
 /** Half a full playlist, so a new version fits next to the old one. */
 export const MAX_CHUNKS = 5000;
 const MAX_SEQ = 2 ** 31 - 1;
-const META = /^spodb1 ([pd]) ([0-9a-f]{8}) (\d{1,4})\/(\d{1,4}) ([0-9a-f]{8})$/;
+const META = /^spodb([12]) ([pd]) ([0-9a-f]{8}) (\d{1,4})\/(\d{1,4}) ([0-9a-f]{8})$/;
 
 const checksum = (op, key, text) => crc32(JSON.stringify([op, key, text])).toString(16).padStart(8, '0');
 
@@ -57,7 +59,7 @@ export function encodeWrite({ key, value, seq, id = randomBytes(4).toString('hex
   return {
     id,
     rows: chunks.map((title, i) => ({
-      artist: key, album: `spodb1 ${op} ${id} ${i}/${chunks.length} ${crc}`, title, duration: seq,
+      artist: key, album: `spodb2 ${op} ${id} ${i + 1}/${chunks.length} ${crc}`, title, duration: seq,
     })),
   };
 }
@@ -70,7 +72,7 @@ export function replay(rows) {
     const m = !row.malformed && row.album.match(META);
     if (!m) return;
     ownRows++;
-    const [, op, id, index, total, crc] = m;
+    const [, format, op, id, number, total, crc] = m;
     const group = JSON.stringify([row.artist, row.album.replace(/ \d+\//, ' '), row.duration]);
     if (!writes.has(group)) {
       writes.set(group, { op, id, key: row.artist, total: Number(total), crc, seq: row.duration, chunks: new Map(), at: new Map(), repeats: [] });
@@ -78,10 +80,10 @@ export function replay(rows) {
     const w = writes.get(group);
     w.position = position;
     // A row pasted twice carries the same chunk, so repeats are harmless.
-    const i = Number(index);
+    const i = Number(number) - (format === '1' ? 0 : 1);
     if (w.at.has(i)) w.repeats.push(w.at.get(i));
     w.at.set(i, row.position ?? position);
-    if (i < w.total) w.chunks.set(i, row.title);
+    if (i >= 0 && i < w.total) w.chunks.set(i, row.title);
   });
 
   const latest = new Map();

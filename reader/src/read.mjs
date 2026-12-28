@@ -34,7 +34,7 @@ export function readSongs(text, words) {
   // Writes that are newer than what could be read, or all there is.
   const writes = new Map();
   for (const row of rows) {
-    const m = !row.malformed && row.album.match(/^spodb1 [pd] ([0-9a-f]{8}) (\d+)\/(\d+) /);
+    const m = !row.malformed && row.album.match(/^spodb[12] [pd] ([0-9a-f]{8}) (\d+)\/(\d+) /);
     if (!m) continue;
     const id = JSON.stringify([row.artist, m[1]]);
     if (!writes.has(id)) writes.set(id, { id: m[1], key: row.artist, seq: row.duration, total: Number(m[3]), seen: new Set() });

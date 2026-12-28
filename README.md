@@ -211,10 +211,12 @@ After changing anything in `reader/src`, `src/uri.mjs` or `src/log.mjs`, build t
 |---|---|
 | Artist | key |
 | Title | a chunk of the value, as JSON |
-| Album | `spodb1`, put or delete, write id, chunk number, checksum |
+| Album | `spodb2`, put or delete, write id, chunk number (like `1/51`), checksum |
 | Duration | sequence number |
 
 The playlist is an append-only log, and the row with the highest sequence number wins. SpoDB ignores a write until all its rows are there and the checksum matches, so you never read half a value. It also ignores any rows it didn't write.
+
+Older rows say `spodb1` and count their chunks from 0. SpoDB still reads them.
 
 ## Compaction
 

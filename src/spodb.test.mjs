@@ -57,6 +57,29 @@ test('reordered and double-pasted rows do not matter; ties go to the later row',
   assert.equal(replay([...b, ...c]).data.get('k'), 'c');
 });
 
+/** The same rows the way they were written before chunks counted from 1. */
+const oldRows = (rows) => rows.map((r) => ({ ...r, album: r.album.replace('spodb2', 'spodb1').replace(/ (\d+)\//, (_, n) => ` ${n - 1}/`) }));
+
+test('chunks count from 1, and rows that count from 0 still work', () => {
+  const value = 'abc'.repeat(200);
+  const { rows } = encodeWrite({ key: 'k', value, seq: 4 });
+  assert.deepEqual(rows.map((r) => r.album.split(' ')[3]), ['1/4', '2/4', '3/4', '4/4']);
+  const old = oldRows(rows);
+  assert.deepEqual(old.map((r) => r.album.split(' ')[3]), ['0/4', '1/4', '2/4', '3/4']);
+  assert.equal(replay(old).data.get('k'), value);
+  assert.equal(replay(old.slice(1)).stats.brokenWrites, 1);
+  assert.equal(replay(rows.slice(0, -1)).stats.brokenWrites, 1);
+
+  // An update in the new format replaces the old one, and the old rows can go.
+  const both = replay([...old, ...encodeWrite({ key: 'k', value: 'new', seq: 5 }).rows]);
+  assert.equal(both.data.get('k'), 'new');
+  assert.deepEqual(both.garbage.superseded, [0, 1, 2, 3]);
+
+  const zero = { ...rows[0], album: rows[0].album.replace(' 1/', ' 0/') };
+  assert.equal(replay([zero, ...rows.slice(1)]).data.size, 0);
+  assert.equal(replay([zero, ...rows]).data.get('k'), value);
+});
+
 test('foreign rows are ignored', () => {
   const rows = [
     { artist: 'spodb-zi5m-00', album: 'spodb-probe', title: 'hello', duration: 100 },
