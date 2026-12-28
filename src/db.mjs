@@ -32,6 +32,8 @@ export class SpoDB {
     const w = this.has(key) && this.#state.latest.get(key);
     return w ? Array.from({ length: w.total }, (_, i) => ({ title: w.chunks.get(i), duration: w.seq, position: w.position })) : [];
   }
+  /** Whether a value is in the older kind of rows, which count from 0. */
+  isOld(key) { return this.has(key) && this.#state.latest.get(key).old; }
   stats() { return { ...this.#state.stats }; }
 
   put(key, value) {

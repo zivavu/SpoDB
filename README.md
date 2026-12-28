@@ -216,7 +216,7 @@ After changing anything in `reader/src`, `src/uri.mjs` or `src/log.mjs`, build t
 
 The playlist is an append-only log, and the row with the highest sequence number wins. SpoDB ignores a write until all its rows are there and the checksum matches, so you never read half a value. It also ignores any rows it didn't write.
 
-Older rows say `spodb1` and count their chunks from 0. SpoDB still reads them.
+Older rows say `spodb1` and count their chunks from 0. SpoDB still reads them, and publishing the site or the front page again replaces them.
 
 ## Compaction
 

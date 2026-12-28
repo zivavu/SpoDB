@@ -40,12 +40,12 @@ function pack(path, bytes) {
   return readable ? text : { br: brotliCompressSync(bytes).toString('base64') };
 }
 
-/** Makes the stored site match the given files, writing only what differs. */
+/** Makes the stored site match the given files, writing only what differs or is in older rows. */
 export async function publish(db, files) {
   if (!files.some(([path]) => path === '/index.html')) throw new Error('The folder has no index.html');
   const wanted = new Map(files.map(([path, bytes]) => [PREFIX + path, pack(path, bytes)]));
   await db.refresh();
-  const entries = [...wanted].filter(([key, value]) => !isDeepStrictEqual(db.get(key), value)).map(([key, value]) => ({ key, value }));
+  const entries = [...wanted].filter(([key, value]) => db.isOld(key) || !isDeepStrictEqual(db.get(key), value)).map(([key, value]) => ({ key, value }));
   const updated = entries.map((e) => e.key.slice(PREFIX.length));
   const removed = db.scan(PREFIX).map(([key]) => key).filter((key) => !wanted.has(key));
   await db.writeMany([...entries, ...removed.map((key) => ({ key }))]);

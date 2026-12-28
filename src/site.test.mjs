@@ -44,6 +44,18 @@ test('publish stores every byte, then only what changed', async () => {
   await assert.rejects(publish(db, FILES.slice(1)), /index\.html/);
 });
 
+test('publishing again replaces songs that count from 0, once', async () => {
+  const store = memoryStore(), old = memoryStore();
+  await publish(new SpoDB(store), FILES);
+  const before = (await store.read()).map((r) => ({ ...r, album: r.album.replace('spodb2', 'spodb1').replace(/ (\d+)\//, (_, n) => ` ${n - 1}/`) }));
+  await old.append(before, () => true);
+  const db = new SpoDB(old);
+  assert.equal((await publish(db, FILES)).updated.length, FILES.length);
+  assert.deepEqual(await publish(db, FILES), { updated: [], removed: [], rows: 0 });
+  for (const [path, bytes] of FILES) assert.deepEqual(loadSite(db).get(path).bytes(), bytes, path);
+  assert.equal(db.garbage(), before.length, 'the old songs can go');
+});
+
 test('serves files, folders, clean URLs, errors and caching', async () => {
   const db = new SpoDB(memoryStore());
   await publish(db, FILES);

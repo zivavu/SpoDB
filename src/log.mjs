@@ -75,7 +75,7 @@ export function replay(rows) {
     const [, format, op, id, number, total, crc] = m;
     const group = JSON.stringify([row.artist, row.album.replace(/ \d+\//, ' '), row.duration]);
     if (!writes.has(group)) {
-      writes.set(group, { op, id, key: row.artist, total: Number(total), crc, seq: row.duration, chunks: new Map(), at: new Map(), repeats: [] });
+      writes.set(group, { op, id, old: format === '1', key: row.artist, total: Number(total), crc, seq: row.duration, chunks: new Map(), at: new Map(), repeats: [] });
     }
     const w = writes.get(group);
     w.position = position;
