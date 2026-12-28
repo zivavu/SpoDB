@@ -76,15 +76,16 @@ const SLOT = /(<script type="application\/json"[^>]* data-spodb="([^"]+)"[^>]*>)
 
 /**
  * Fills <script type="application/json" data-spodb="/folder/"></script> in a page with
- * the text files of that folder, so the page and its data need only one read.
+ * the text files of that folder, so the page and its data need only one read. The page
+ * also gets a link to the playlist and the number of songs in it.
  */
-function fillIn(file, site, playlist) {
+function fillIn(file, site, { playlist = null, songs = null }) {
   if (!file.type.startsWith('text/html')) return file;
   const html = file.bytes().toString();
   const filled = html.replace(SLOT, (_, tag, folder) => {
     const files = [...site.values()].filter((f) => f.path.startsWith(folder) && f.path.endsWith('.txt'))
       .map((f) => ({ path: f.path, text: f.bytes().toString(), tracks: f.tracks }));
-    const data = JSON.stringify({ playlist, page: file.tracks, files });
+    const data = JSON.stringify({ playlist, songs, page: file.tracks, files });
     return `${tag}${data.replaceAll('<', '\\u003c')}</script>`;
   });
   if (filled === html) return file;
@@ -92,7 +93,7 @@ function fillIn(file, site, playlist) {
   return { ...file, bytes: () => bytes, br: brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }), etag: etag(bytes) };
 }
 
-/** `readSite` is called for every valid request; it returns { site, ms, playlist }. */
+/** `readSite` is called for every valid request; it returns { site, ms, playlist, songs }. */
 export async function respond(readSite, req, res) {
   try {
     await answer(readSite, req, res);
@@ -115,16 +116,16 @@ async function answer(readSite, req, res) {
     path = decodeURIComponent(url.pathname);
   } catch { return send(400, {}); }
 
-  let site, playlist = null, timing = {};
+  let read, timing = {};
   try {
-    const read = await readSite();
-    site = read.site;
-    playlist = read.playlist ?? null;
+    read = await readSite();
     if (read.ms !== undefined) timing = { 'Server-Timing': `spotify;dur=${Math.round(read.ms)}` };
   } catch (e) {
     return send(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': String(e.retryAfter || 5) },
       'This site is read from Spotify on every visit, and Spotify is not answering right now. Try again in a moment.');
   }
+
+  const { site } = read;
 
   // Lets a page show the playlist rows it is made of.
   if (path === '/_spodb.json') {
@@ -142,7 +143,7 @@ async function answer(readSite, req, res) {
   if (!file) { status = 404; file = site.get('/404.html'); }
   if (!file) return send(404, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Page not found');
 
-  file = fillIn(file, site, playlist);
+  file = fillIn(file, site, read);
   const headers = { 'Content-Type': file.type, ETag: file.etag, Vary: 'Accept-Encoding', ...timing };
   if (status === 200 && req.headers['if-none-match'] === file.etag) {
     res.writeHead(304, { ETag: file.etag, Vary: 'Accept-Encoding', 'Cache-Control': 'no-cache' });
@@ -165,10 +166,11 @@ export function liveReader(open, log, playlist = null) {
     reading ??= (async () => {
       const start = performance.now();
       try {
-        const site = loadSite(await open());
+        const db = await open();
+        const site = loadSite(db);
         const ms = performance.now() - start;
         log(`Read from Spotify in ${Math.round(ms)} ms`);
-        return { site, ms, playlist };
+        return { site, ms, playlist, songs: db.stats().rows };
       } catch (e) {
         e.retryAfter ||= 2;
         blockedUntil = Date.now() + e.retryAfter * 1000;
@@ -210,7 +212,7 @@ async function main(argv) {
     const db = new SpoDB(memoryStore());
     await publish(db, readFolder(args[0] ?? 'site'));
     log(`Preview only: nothing is read from Spotify. It would take ${db.stats().rows} playlist rows.`);
-    await listen(async () => ({ site: loadSite(db) }), log);
+    await listen(async () => ({ site: loadSite(db), songs: db.stats().rows }), log);
   } else if (command === 'publish' && args[0]) {
     const files = readFolder(args[1] ?? 'site');
     const { db } = await connect(args[0], { manual: argv.includes('--manual'), log });
