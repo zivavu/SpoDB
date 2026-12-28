@@ -101,6 +101,37 @@ Apps are other people's code, so they run in a sandbox. They can't reach the hub
 
 Unlike a single site, the hub keeps what it reads from Spotify in memory for a minute, because all visits count against one Spotify account.
 
+### Put the hub online
+
+`fly.toml` and `Dockerfile` run the hub on [Fly.io](https://fly.io). You need an account with a card and the `fly` command (`winget install Fly-io.flyctl`). The setup here should cost about $4 a month, and the free plan covers the first $5.
+
+1. Pick a name for the hub. If it isn't `spodb-hub`, change it in `fly.toml` too. Then make a file called `.env` next to this README. For the key, use the output of `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+
+    ```
+    SPOTIFY_CLIENT_ID=your-client-id
+    HUB_SERVER=https://spodb-hub.fly.dev
+    HUB_KEY=your-key
+    ```
+
+2. Create the app, give it the key and start it:
+
+    ```powershell
+    fly auth login
+    fly apps create spodb-hub
+    (Select-String "^HUB_KEY=" .env).Line | fly secrets import
+    fly deploy --ha=false
+    ```
+
+3. Sign it in to Spotify from your computer:
+
+    ```powershell
+    node src/hub.mjs login "https://open.spotify.com/playlist/..."
+    ```
+
+While `HUB_SERVER` is in `.env`, `review` and `remove` work with the hub on the server. You still run them on your computer, because only the Spotify desktop app can paste songs.
+
+The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, the hub keeps what it reads for five minutes instead of one.
+
 ## Format
 
 | Field | Holds |
@@ -127,4 +158,4 @@ To undo it, run `restore backups/<file>`. It only adds back the rows that are mi
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs src/grab.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
+To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs src/host.test.mjs src/grab.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
