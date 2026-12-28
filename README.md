@@ -2,13 +2,20 @@
 
 SpoDB is a key-value store that keeps its data in a Spotify playlist. Every row is a made-up "local file", and the data sits in its title, artist and album. It's a toy, so don't keep your only copy of anything in it.
 
+A playlist can also hold a whole website. <https://spodb-hub.fly.dev> is a gallery of apps stored this way, and its own front page comes from a playlist too.
+
 ## Run
 
-You need Windows, Node 22, the Spotify desktop app and a Client ID for a Spotify app ([how to get one](experiment/README.md#3-check-spotifys-servers)).
+You need Windows, Node 22, the Spotify desktop app and a Client ID:
 
-```powershell
-$env:SPOTIFY_CLIENT_ID = "your-client-id"
-```
+1. Create an app at <https://developer.spotify.com/dashboard>. This needs Premium. Give it the redirect URI `http://127.0.0.1:8888/callback` and Web API access.
+2. Copy its Client ID into a file called `.env` next to this README. You don't need the client secret.
+
+    ```
+    SPOTIFY_CLIENT_ID=your-client-id
+    ```
+
+Then open a playlist:
 
 ```powershell
 node src/shell.mjs "https://open.spotify.com/playlist/..."
@@ -83,15 +90,25 @@ To add an app, you paste its HTML or a link to a public website, and the hub tur
 
 With a link, the hub downloads that one page and puts the site's scripts and styles inside it, including JavaScript modules. Images and fonts stay links to the original site. Big sites won't fit in a playlist. Sites that load data from a server while they run won't work, because apps can't use `fetch`. The hub only opens public addresses, so nobody can use it to look around your own network.
 
-To run the hub, make a playlist for the list of apps and serve it:
+The hub's data is split between playlists:
+
+| Playlist | Holds |
+|---|---|
+| The hub's | The front page |
+| The list, which can be the same playlist | The approved apps: name, author, number of songs, link and version |
+| Each author's | One app |
+
+The commands below are for a hub on your own computer. If yours is on a server, leave the hub's playlists out of them (see [Put the hub online](#put-the-hub-online)).
+
+To run the hub, make a playlist for it and serve it:
 
 ```powershell
 node src/hub.mjs serve "https://open.spotify.com/playlist/..."
 ```
 
-The list can also have a playlist of its own. Give `serve` its link after the first one, and use it for `review` and `remove`.
+The list goes in the same playlist unless you give `serve` the link to a second one. In that case, use the second one for `review` and `remove`.
 
-The hub's front page can live in the first playlist too. This stores `hub/index.html` there. Run it again after every change to that file:
+This stores the front page, `hub/index.html`, in the hub's playlist. Run it again after every change to that file:
 
 ```powershell
 node src/hub.mjs front "https://open.spotify.com/playlist/..."
@@ -99,7 +116,7 @@ node src/hub.mjs front "https://open.spotify.com/playlist/..."
 
 Visitors get the hub's own copy if the playlist has no front page, or if Spotify doesn't answer within three seconds when the hub has just started. Don't make either playlist collaborative, because anyone who can add songs to them could then change the hub.
 
-New apps wait in `hub-queue.jsonl` until you review them. The front page says how many there are, and this lists them:
+New apps wait in `hub-queue.jsonl` until you review them. The front page says how many there are, and this lists them, each with the command to review it:
 
 ```powershell
 node src/hub.mjs waiting
@@ -121,10 +138,9 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
 
 `fly.toml` and `Dockerfile` run the hub on [Fly.io](https://fly.io). You need an account with a card and the `flyctl` command (`winget install Fly-io.flyctl`, then open a new terminal). Without a card, Fly stops the hub after five minutes. The setup here should cost about $4 a month, and the free plan covers the first $5.
 
-1. Pick a name for the hub. If it isn't `spodb-hub`, change it in `fly.toml` too. Then make a file called `.env` next to this README. For the key, use the output of `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
+1. Pick a name for the hub. If it isn't `spodb-hub`, change it in `fly.toml` too. Then add two more lines to `.env`. For the key, use the output of `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
     ```
-    SPOTIFY_CLIENT_ID=your-client-id
     HUB_SERVER=https://spodb-hub.fly.dev
     HUB_KEY=your-key
     ```
@@ -152,7 +168,17 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
 
     Apps on the old list aren't moved, so they need approving again.
 
-While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. It knows its own playlists, so leave them out: `node src/hub.mjs review` goes through every waiting app, and with an app's link it shows just that one. You still run these on your computer, because only the Spotify desktop app can paste songs.
+While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. It knows its own playlists, so leave them out:
+
+```powershell
+node src/hub.mjs waiting
+node src/hub.mjs review
+node src/hub.mjs review "https://open.spotify.com/playlist/..."
+node src/hub.mjs remove "https://open.spotify.com/playlist/..."
+node src/hub.mjs front
+```
+
+`review` goes through every waiting app, or just one if you add its link. `remove` needs the app's link too. After changing `hub/index.html`, run `front`, because `flyctl deploy` only updates the hub's own copy. You still run these on your computer, because only the Spotify desktop app can paste songs.
 
 The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 3 now, so changes show almost at once, but every visit can cost a few Spotify requests. Raise it if the hub gets busy. Without it, the hub keeps things for five minutes.
 
@@ -189,9 +215,9 @@ To undo it, run `restore backups/<file>`. It only adds back the rows that are mi
 
 ## Limits
 
-- Spotify silently cuts each field at 200 UTF-8 bytes ([measured](experiment/README.md)). A key can be up to 200 bytes. A longer value is split across rows, up to 999 of them (about 200 KB), though the largest one tried on real Spotify took 93.
+- Spotify silently cuts each field at 200 UTF-8 bytes. A key can be up to 200 bytes. A longer value is split across rows, up to 999 of them (about 200 KB), though the largest one tried on real Spotify took 93.
 - Every refresh and every write reads the whole playlist, 100 rows per request.
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs src/host.test.mjs src/grab.test.mjs reader/brotli.test.mjs reader/read.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
+To run the tests: `node --test`
