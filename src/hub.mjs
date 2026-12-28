@@ -34,7 +34,7 @@ export const SCRIPT_SITES = [
 
 // Apps are strangers' code. The sandbox gives each one an origin of its own, so it
 // cannot touch the hub or other apps. fetch() to other sites stays off.
-const APP_POLICY = [
+export const APP_POLICY = [
   'sandbox allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox',
   "default-src 'none'", `script-src 'unsafe-inline' 'unsafe-eval' blob: data: ${SCRIPT_SITES.map((s) => `https://${s}`).join(' ')}`,
   "style-src 'unsafe-inline' data: blob: https:", 'img-src data: blob: https:', 'font-src data: blob: https:', 'media-src data: blob: https:', 'connect-src data: blob:', 'worker-src data: blob:',

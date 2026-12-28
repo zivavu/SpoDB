@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Shown pages are strangers' code, and they get the same rules as this page. -->
+<meta http-equiv="Content-Security-Policy" content="{{policy}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpoDB Reader</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ground: #2b3fc4; --card: #fbf6fa; --ink: #15173d; --soft: #565a85; --line: #d9d3e4; --mustard: #f4b81c; --coral: #ee5230; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { background: var(--ground); color: var(--card); font: 1.125rem/1.5 Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif; }
+  :focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; }
+  h1, h2 { font-weight: 700; font-stretch: 75%; }
+  button { font: inherit; font-weight: 700; color: var(--ink); background: var(--mustard); border: 2px solid var(--mustard); border-radius: 3px; padding: 0.4rem 1.1rem; cursor: pointer; }
+  button:hover { background: var(--card); border-color: var(--card); }
+  button.plain { background: none; color: inherit; border-color: currentColor; }
+  button.plain:hover { background: var(--ground); border-color: var(--ground); color: var(--card); }
+
+  #start { max-width: 68rem; margin: auto; padding: clamp(1rem, 4vw, 3.5rem); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem clamp(2rem, 6vw, 5rem); align-items: start; }
+  #start h1 { font-size: clamp(3rem, 7.5vw, 5.5rem); line-height: 0.96; letter-spacing: -0.02em; margin-bottom: 1.5rem; }
+  #start p { max-width: 42ch; }
+  ol { padding: 0; margin: 2rem 0 0; list-style: none; counter-reset: step; display: grid; gap: 1rem; max-width: 42ch; }
+  ol li { counter-increment: step; display: grid; grid-template-columns: 2.5rem 1fr; }
+  ol li::before { content: counter(step); color: var(--mustard); font-size: 1.75rem; line-height: 1; font-weight: 700; font-stretch: 75%; }
+  kbd { font: inherit; font-weight: 700; }
+  .drop { display: grid; gap: 1rem; justify-items: start; }
+  label { font-weight: 700; display: grid; gap: 0.4rem; width: 100%; }
+  textarea { width: 100%; height: 19rem; resize: vertical; padding: 0.75rem; border: 0; border-radius: 3px; background: var(--card); color: var(--ink); font: 0.9375rem/1.45 Consolas, "Cascadia Mono", Menlo, monospace; }
+  #said { font-weight: 700; min-height: 3em; }
+
+  body.open { height: 100vh; }
+  #reading { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; padding: 0.5rem 1rem; }
+  .bar h1 { font-size: 1.375rem; line-height: 1.3; overflow-wrap: anywhere; }
+  .bar span { flex: 1; }
+  .bar button.plain:hover { background: var(--card); border-color: var(--card); color: var(--ink); }
+  #page iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+  #page { min-height: 0; }
+  #contents { overflow: auto; background: var(--card); color: var(--ink); padding: clamp(1.25rem, 4vw, 3rem); }
+  #contents section { max-width: 62rem; margin: 0 auto 2.5rem; }
+  h2 { font-size: 2rem; line-height: 1.1; margin-bottom: 0.75rem; }
+  #contents ul { list-style: none; padding: 0; }
+  #broken { font-weight: 700; margin-bottom: 0.75rem; }
+  #files li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; padding: 0.6rem 0; border-top: 2px dashed var(--line); }
+  #files b { overflow-wrap: anywhere; }
+  #files span { flex: 1; color: var(--soft); }
+  #files button { color: var(--ground); }
+  #files button:hover { color: var(--card); }
+  dt { font-weight: 700; border-top: 2px dashed var(--line); padding-top: 0.6rem; overflow-wrap: anywhere; }
+  dd { white-space: pre-wrap; overflow-wrap: anywhere; font: 0.9375rem/1.45 Consolas, "Cascadia Mono", Menlo, monospace; padding: 0.25rem 0 0.75rem; }
+  @media (max-width: 48rem) { #start { grid-template-columns: 1fr; } textarea { height: 10rem; } .bar span { flex: 1 0 40%; } }
+</style>
+</head>
+<body>
+<main id="start">
+  <div>
+    <h1>Paste a playlist, get a page</h1>
+    <p>This opens apps and sites that are stored as Spotify songs. It's a single file, and it works without the internet.</p>
+    <ol>
+      <li><span>Open the playlist in the Spotify desktop app and click any song in it.</span></li>
+      <li><span>Press <kbd>Ctrl+A</kbd>, then <kbd>Ctrl+C</kbd>. On a Mac, use Cmd.</span></li>
+      <li><span>Come back here and press <kbd>Ctrl+V</kbd>.</span></li>
+    </ol>
+  </div>
+  <div class="drop">
+    <label>Songs <textarea id="paste" spellcheck="false" autocomplete="off" autofocus placeholder="https://open.spotify.com/local/..."></textarea></label>
+    <button class="plain" id="open">Open a saved list</button>
+    <input type="file" id="file" accept=".txt,text/plain" hidden>
+    <p id="said" role="status"></p>
+  </div>
+</main>
+<main id="reading" hidden>
+  <div class="bar">
+    <button class="plain" id="another">Read another</button>
+    <h1 id="title"></h1>
+    <span id="songs"></span>
+    <button class="plain" id="toggle"></button>
+    <button id="save">Save the page</button>
+  </div>
+  <div id="page"></div>
+  <div id="contents" hidden>
+    <section id="has-broken"><h2>Couldn't be read</h2><ul id="broken"></ul><p>If songs are missing, scroll to the end of the playlist in Spotify so that all of it loads, then copy everything again.</p></section>
+    <section id="has-files"><h2>Files</h2><ul id="files"></ul></section>
+    <section id="has-values"><h2>Values</h2><dl id="values"></dl></section>
+    <section><h2>Keep it for later</h2><p>Save the songs as a text file, and you can open them here again without Spotify.</p><p style="margin-top: 0.75rem"><button id="save-songs">Save the songs</button></p></section>
+  </div>
+</main>
+<script type="text/plain" id="words">{{words}}</script>
+<script type="module">
+{{script}}
+</script>
+</body>
+</html>

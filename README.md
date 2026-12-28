@@ -132,6 +132,18 @@ While `HUB_SERVER` is in `.env`, `review` and `remove` work with the hub on the 
 
 The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, the hub keeps what it reads for five minutes instead of one.
 
+## Read a playlist offline
+
+`reader/spodb-reader.html` opens apps and sites from a playlist without the Spotify API, a server or a Client ID. It's one file that works without the internet, so you can send it to anyone.
+
+1. Open the playlist in the Spotify desktop app and click any song in it.
+2. Press Ctrl+A, then Ctrl+C. Spotify copies a link for every song, and the titles in those links hold the page.
+3. Open the reader in a browser and press Ctrl+V.
+
+It also shows the other files and values in the playlist, and can save the page or the list of songs for later. Pages run in the same sandbox as on the hub. Images, fonts and scripts that a page loads from other sites still need the internet.
+
+After changing anything in `reader/src`, `src/uri.mjs` or `src/log.mjs`, build the file again with `node reader/build.mjs`.
+
 ## Format
 
 | Field | Holds |
@@ -158,4 +170,4 @@ To undo it, run `restore backups/<file>`. It only adds back the rows that are mi
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs src/host.test.mjs src/grab.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
+To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs src/host.test.mjs src/grab.test.mjs reader/brotli.test.mjs reader/read.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
