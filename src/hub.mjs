@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A gallery of one-page apps, each stored in its author's own playlist. The hub's
-// playlist holds the list, "app:<playlist id>" -> { name, by, version, songs }, and
-// the front page, stored like any site.
+// playlist holds the front page, stored like any site. The list of approved apps,
+// "app:<playlist id>" -> { name, by, version, songs }, is there too or in another one.
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress } from 'node:zlib';
-import { connect, openWith } from './connect.mjs';
+import { connect, loadEnv, openWith } from './connect.mjs';
 import { SpoDB } from './db.mjs';
 import { grabPage, problem } from './grab.mjs';
 import { FIELD_BYTES, MAX_CHUNKS, encodeWrite } from './log.mjs';
@@ -209,27 +209,25 @@ export async function body(req, max) {
 }
 
 /**
- *   openHub()        -> the hub's own database
+ *   openHub()        -> the database with the front page
+ *   openList()       -> the one with the list of apps, if that is another
  *   openApp(id, max) -> the database in any playlist
  *   queue            -> { send(app), waiting() }
  *   grab(address)    -> a public web page as one file; see grab.mjs
  *   onPack(html)     -> called with every page that was packed
  *   addressOf(req)   -> the visitor's IP address
  *   patience         -> how many ms the front page waits for Spotify
- * The handler's refresh() reads the hub's playlist again.
+ * The handler's refresh() reads both again.
  */
-export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, patience = 3000, keep, log = () => {}, now = Date.now }) {
+export function createHub({ openHub, openList = openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, patience = 3000, keep, log = () => {}, now = Date.now }) {
   let front;
-  const hub = remember(async () => {
-    const db = await openHub();
-    front = storedFront(db);
-    return listApps(db);
-  }, { now, keep });
-  const apps = () => hub('');
+  const readFront = remember(async () => { front = storedFront(await openHub()); }, { now, keep });
+  const list = remember(async () => listApps(await openList()), { now, keep });
+  const apps = () => list('');
   /** Spotify being slow or down must not take the front page with it. */
   const frontPage = async () => {
     let timer;
-    await Promise.race([apps().catch(() => {}), new Promise((r) => { timer = setTimeout(r, patience); })]);
+    await Promise.race([readFront('').catch(() => {}), new Promise((r) => { timer = setTimeout(r, patience); })]);
     clearTimeout(timer);
     return front ?? page('index').replace('So is this page.', 'So is this list.');
   };
@@ -346,7 +344,7 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
     }
   }
   const handler = (req, res) => void answer(req, res).catch((e) => { log(e.message); res.destroy(); });
-  return Object.assign(handler, { refresh: () => hub('', { fresh: true }) });
+  return Object.assign(handler, { refresh: () => Promise.all([list('', { fresh: true }), readFront('', { fresh: true })]) });
 }
 
 export function listen(handler, port, log) {
@@ -361,14 +359,17 @@ export function listen(handler, port, log) {
 // --------------------------------------------------------------------- CLI
 
 const USAGE = `Usage:
-  node src/hub.mjs preview                          try the hub without Spotify
-  node src/hub.mjs front <hub playlist>             put the hub's front page in its playlist (--manual to paste yourself)
-  node src/hub.mjs serve <hub playlist>             run the hub
-  node src/hub.mjs waiting                          list the apps that wait for review
-  node src/hub.mjs review <hub playlist>            approve or reject apps people sent (--manual to paste yourself)
-  node src/hub.mjs remove <hub playlist> <playlist> take an app off the hub
-  node src/hub.mjs login <hub playlist>             sign a hub on a server in to Spotify
-With HUB_SERVER and HUB_KEY set, here or in .env, front, waiting, review and remove work with the hub on that server.`;
+  node src/hub.mjs preview                       try the hub without Spotify
+  node src/hub.mjs waiting                       list the apps that wait for review
+  node src/hub.mjs review                        approve or reject them (--manual to paste yourself)
+  node src/hub.mjs remove <app playlist>         take an app off the hub
+  node src/hub.mjs front                         put the front page in the hub's playlist
+A hub on a server (set HUB_SERVER and HUB_KEY, here or in .env):
+  node src/hub.mjs login <hub playlist>          sign it in to Spotify
+  node src/hub.mjs apps <playlist>               keep its list of approved apps in this playlist
+A hub on this computer:
+  node src/hub.mjs serve <hub playlist> [list]   run it, with the list of apps in a second playlist if you like
+  review, remove and front need the playlist too, right after the command`;
 
 /** Everything in memory. Whatever you packed last is in every playlist you link to, and is approved at once. */
 export async function previewHub(log = () => {}) {
@@ -425,52 +426,70 @@ export async function review({ db, openOther, queue, ask, log }) {
       for (const address of loads) log(`  loads     ${address}`);
       for (const address of blocked) log(`  blocked   ${address}`);
       const reply = (await ask('Approve? (y = yes, n = reject, Enter = decide later) ')).trim().toLowerCase();
-      if (reply === 'y') { await approve(db, { ...entry, songs: app.songs }); await queue.settle(entry); log('Approved. It shows on the hub within a minute.'); }
+      if (reply === 'y') { await approve(db, { ...entry, songs: app.songs }); await queue.settle(entry); log('Approved.'); }
       if (reply === 'n') { await queue.settle(entry); log('Rejected.'); }
     }
   } finally { server.close(); server.closeAllConnections(); }
 }
 
+const linkTo = (id) => `https://open.spotify.com/playlist/${id}`;
+
+/**
+ * Which playlist a command writes to: "hub" has the front page, "apps" the list. A server
+ * knows its own. Writing to any other by mistake would change nothing on the hub.
+ */
+export async function pickPlaylist(server, kind, given) {
+  if (!server) return given;
+  const id = (await server.status())[kind];
+  if (!id) throw new Error('The server needs signing in to Spotify first. Run "login".');
+  if (given && playlistId(given) !== id) {
+    throw new Error(`The hub keeps its ${kind === 'apps' ? 'list of apps' : 'front page'} in ${linkTo(id)}, not in the playlist you gave. Run the command without a playlist.`);
+  }
+  return id;
+}
+
 async function main(argv) {
   const log = console.log;
-  try { process.loadEnvFile(fileURLToPath(new URL('../.env', import.meta.url))); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-  const [command, target, other] = argv.filter((a) => !a.startsWith('--'));
+  loadEnv();
+  const [command, ...args] = argv.filter((a) => !a.startsWith('--'));
   const manual = argv.includes('--manual');
   const port = Number(process.env.PORT ?? 3000);
-  const queue = fileQueue(fileURLToPath(new URL('../hub-queue.jsonl', import.meta.url)));
-  const remote = () => process.env.HUB_SERVER && remoteHub(process.env.HUB_SERVER, process.env.HUB_KEY);
+  const server = process.env.HUB_SERVER && command !== 'preview' && command !== 'serve' ? remoteHub(process.env.HUB_SERVER, process.env.HUB_KEY) : null;
+  const queue = server?.queue ?? fileQueue(fileURLToPath(new URL('../hub-queue.jsonl', import.meta.url)));
   if (command === 'preview') {
     const hub = await previewHub(log);
     log('Preview only: nothing touches Spotify, and an app you send is approved at once.');
     await listen(hub, port, log);
-  } else if (command === 'serve' && target) {
-    const { open, openOther } = await connect(target, { readOnly: true, log });
-    await listen(createHub({ openHub: open, openApp: openOther, queue, log }), port, log);
-  } else if (command === 'front' && target) {
-    const { db } = await connect(target, { manual, log });
+  } else if (command === 'serve' && args[0]) {
+    const { open, openOther } = await connect(args[0], { readOnly: true, log });
+    const list = args[1] && playlistId(args[1]);
+    await listen(createHub({ openHub: open, openList: list ? () => openOther(list) : open, openApp: openOther, queue, log }), port, log);
+  } else if (command === 'front' && (server || args[0])) {
+    const { db } = await connect(await pickPlaylist(server, 'hub', args[0]), { manual, log });
     const changed = await publishFront(db);
-    await remote()?.refresh();
-    log(changed ? `The front page is in the playlist, as ${db.rows(`site:${PAGE}`).length} songs. The hub shows it within a minute.` : 'Already up to date.');
+    await server?.refresh();
+    log(changed ? `The front page is in the playlist, as ${db.rows(`site:${PAGE}`).length} songs.` : 'Already up to date.');
   } else if (command === 'waiting') {
-    log(listWaiting(await (remote()?.queue ?? queue).waiting()));
-  } else if (command === 'review' && target) {
-    const server = remote(), from = server ? server.queue : queue;
+    log(listWaiting(await queue.waiting()));
+  } else if (command === 'review' && (server || args[0])) {
     if (server) {
       log(`Reviewing apps sent to ${process.env.HUB_SERVER}`);
       const days = await server.daysLeft();
       if (days < 30) log(days > 0 ? `The server's Spotify sign-in ends in ${days} days. Run "login" to renew it.` : `The server needs signing in to Spotify. Run "login".`);
     }
-    if (!(await from.waiting()).length) return log('Nothing is waiting for review.');
+    const target = await pickPlaylist(server, 'apps', args[0]);
+    if (!(await queue.waiting()).length) return log('Nothing is waiting for review.');
     const connection = await connect(target, { manual, log });
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
-    try { await review({ ...connection, queue: from, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
-  } else if (command === 'remove' && target && other) {
-    const { db } = await connect(target, { manual, log });
-    const removed = await db.delete(PREFIX + playlistId(other));
-    if (removed) await remote()?.refresh();
-    log(removed ? 'Removed. It disappears from the hub within a minute.' : 'That app is not on the hub.');
-  } else if (command === 'login' && target) {
-    const server = remote(), clientId = process.env.SPOTIFY_CLIENT_ID, playlist = playlistId(target);
+    try { await review({ ...connection, queue, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
+  } else if (command === 'remove' && args[server ? 0 : 1]) {
+    const app = PREFIX + playlistId(args.at(-1));
+    const { db } = await connect(await pickPlaylist(server, 'apps', args[1] && args[0]), { manual, log });
+    const removed = await db.delete(app);
+    if (removed) await server?.refresh();
+    log(removed ? 'Removed.' : 'That app is not on the hub.');
+  } else if (command === 'login' && args[0]) {
+    const clientId = process.env.SPOTIFY_CLIENT_ID, playlist = playlistId(args[0]);
     if (!server) throw new Error('Set HUB_SERVER to the address of your hub first (see README.md).');
     if (!clientId) throw new Error('Set SPOTIFY_CLIENT_ID first (see README.md).');
     await server.check();
@@ -478,6 +497,10 @@ async function main(argv) {
     await openWith(session(clientId, token))(playlist);
     await server.signIn({ clientId, playlist, refresh: token.refresh });
     log(`Done. ${process.env.HUB_SERVER} can read your playlists for 180 days, then run this again.`);
+  } else if (command === 'apps' && args[0]) {
+    if (!server) throw new Error('This is for a hub on a server. On this computer, give "serve" the second playlist.');
+    const { apps } = await server.useApps(playlistId(args[0]));
+    log(`The hub now keeps its list of apps in ${linkTo(playlistId(args[0]))}. There ${apps === 1 ? 'is 1 app' : `are ${apps} apps`} in it.`);
   } else {
     log(USAGE);
     process.exitCode = command ? 1 : 0;

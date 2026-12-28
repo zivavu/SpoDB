@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { SpoDB } from './db.mjs';
 import { createHost } from './host.mjs';
-import { listApps, packPage, review, visitorOf } from './hub.mjs';
+import { approve, listApps, packPage, pickPlaylist, review, visitorOf } from './hub.mjs';
 import { remoteHub } from './remote.mjs';
 import { memoryStore } from './site.mjs';
 import { session } from './spotify.mjs';
@@ -79,10 +79,46 @@ test('a hub on a server is signed in, reviewed and restarted from afar', async (
   } finally { w.close(); rmSync(folder, { recursive: true }); }
 });
 
+test('the list of apps can live in a playlist of its own', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'spodb-host-')), s = spotify(), first = new SpoDB(memoryStore()), second = new SpoDB(memoryStore());
+  const host = () => serve(createHost({ key: KEY, folder, renew: s.renew, open: s.open, now: () => s.time, keep: 3000 }));
+  s.playlists.set('hubplaylist', first).set('listplaylist', second);
+  await approve(first, { id: 'old', name: 'Old', by: '', version: 'v', songs: 1 });
+  await approve(second, { id: 'new', name: 'New', by: '', version: 'v', songs: 1 });
+  let w = await host(), remote = remoteHub(w.base, KEY);
+  const names = async () => (await (await fetch(`${w.base}/api/apps`)).json()).map((a) => a.name).join();
+  try {
+    await assert.rejects(pickPlaylist(remote, 'apps'), /login/);
+    await remote.signIn({ clientId: 'c', playlist: 'hubplaylist', refresh: 'r0' });
+    assert.equal(await names(), 'Old');
+    assert.equal(await pickPlaylist(remote, 'apps'), 'hubplaylist');
+
+    await assert.rejects(remote.useApps('missingplaylist'), /can't read/);
+    assert.equal(await names(), 'Old');
+    assert.deepEqual(await remote.useApps('listplaylist'), { apps: 1 });
+    assert.equal(await names(), 'New', 'at once');
+    assert.deepEqual([await pickPlaylist(remote, 'apps'), await pickPlaylist(remote, 'hub')], ['listplaylist', 'hubplaylist']);
+    assert.equal(await pickPlaylist(remote, 'apps', 'https://open.spotify.com/playlist/listplaylist?si=x'), 'listplaylist');
+    await assert.rejects(pickPlaylist(remote, 'apps', 'https://open.spotify.com/playlist/someapp12345'), /list of apps in \S+listplaylist, not/);
+
+    // Both a restart and a new sign-in keep it.
+    w.close();
+    w = await host();
+    remote = remoteHub(w.base, KEY);
+    await remote.signIn({ clientId: 'c', playlist: 'hubplaylist', refresh: s.valid });
+    assert.equal(await names(), 'New');
+
+    // A change in the playlist shows after a few seconds.
+    await approve(second, { id: 'more', name: 'More', by: '', version: 'v', songs: 1 });
+    s.time += 3001;
+    assert.equal(await names(), 'More,New');
+  } finally { w.close(); rmSync(folder, { recursive: true }); }
+});
+
 test('nothing private works without the key', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'spodb-host-')), w = await serve(createHost({ key: KEY, folder }));
   try {
-    for (const path of ['waiting', 'settle', 'signin', 'status', 'refresh', 'nothing']) {
+    for (const path of ['waiting', 'settle', 'signin', 'apps', 'status', 'refresh', 'nothing']) {
       for (const headers of [{}, { authorization: `Bearer ${KEY}x` }]) assert.equal((await fetch(`${w.base}/api/admin/${path}`, { method: 'POST', body: '{}', headers })).status, 403, path);
     }
     const headers = { authorization: `Bearer ${KEY}` };

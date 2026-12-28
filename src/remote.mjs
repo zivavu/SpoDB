@@ -39,7 +39,10 @@ export function remoteHub(address, key, fetchImpl = fetch) {
     check,
     signIn: (value) => ask('signin', value),
     refresh: () => ask('refresh'),
+    /** { daysLeft, hub, apps }: the last two are playlists. */
+    status: () => ask('status'),
     daysLeft: async () => (await ask('status')).daysLeft,
+    useApps: (playlist) => ask('apps', { playlist }),
     queue: {
       waiting: async () => (await ask('waiting')).waiting,
       settle: ({ id, version }) => ask('settle', { id, version }),

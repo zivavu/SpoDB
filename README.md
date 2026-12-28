@@ -89,13 +89,15 @@ To run the hub, make a playlist for the list of apps and serve it:
 node src/hub.mjs serve "https://open.spotify.com/playlist/..."
 ```
 
-The hub's front page can live in that playlist too, next to the list of apps. This stores `hub/index.html` there. Run it again after every change to that file:
+The list can also have a playlist of its own. Give `serve` its link after the first one, and use it for `review` and `remove`.
+
+The hub's front page can live in the first playlist too. This stores `hub/index.html` there. Run it again after every change to that file:
 
 ```powershell
 node src/hub.mjs front "https://open.spotify.com/playlist/..."
 ```
 
-Visitors get the hub's own copy if the playlist has no front page, or if Spotify doesn't answer within three seconds when the hub has just started. Don't make the playlist collaborative, because anyone who can add songs to it could then change the hub.
+Visitors get the hub's own copy if the playlist has no front page, or if Spotify doesn't answer within three seconds when the hub has just started. Don't make either playlist collaborative, because anyone who can add songs to them could then change the hub.
 
 New apps wait in `hub-queue.jsonl` until you review them. The front page says how many there are, and this lists them:
 
@@ -103,13 +105,13 @@ New apps wait in `hub-queue.jsonl` until you review them. The front page says ho
 node src/hub.mjs waiting
 ```
 
-The names aren't on the page, because anyone can send anything. To go through the apps, run `review`. For each one you get a link to try it, and approving it pastes a row or two into the hub's playlist:
+The names aren't on the page, because anyone can send anything. To go through the apps, run `review`. For each one you get a link to try it, and approving it pastes a row or two into the playlist with the list:
 
 ```powershell
 node src/hub.mjs review "https://open.spotify.com/playlist/..."
 ```
 
-To take an app down, run `node src/hub.mjs remove` with the hub's playlist and the app's.
+To take an app down, run `node src/hub.mjs remove` with the playlist that has the list, then the app's.
 
 Apps are other people's code, so they run in a sandbox. They can't reach the hub or each other, call other sites with `fetch`, or store anything in the browser. You approve one exact version of the page, and if the author changes the playlist, the app is hidden until you review it again. That doesn't cover what the page loads from elsewhere: an image, or a CDN script without a version in its address, can change later. The review lists the addresses it finds in the page's tags, but scripts can load more while they run. Sites an app loads from also see its visitors' IP addresses.
 
@@ -142,9 +144,17 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
     node src/hub.mjs login "https://open.spotify.com/playlist/..."
     ```
 
-While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. You still run them on your computer, because only the Spotify desktop app can paste songs.
+4. If you want the list of approved apps in a playlist of its own, tell the hub which one:
 
-The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, the hub keeps what it reads for five minutes instead of one.
+    ```powershell
+    node src/hub.mjs apps "https://open.spotify.com/playlist/..."
+    ```
+
+    Apps on the old list aren't moved, so they need approving again.
+
+While `HUB_SERVER` is in `.env`, `front`, `waiting`, `review` and `remove` work with the hub on the server. It knows its own playlists, so leave them out: `node src/hub.mjs review` is enough. You still run these on your computer, because only the Spotify desktop app can paste songs.
+
+The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, `KEEP_SECONDS` in `fly.toml` sets how long the hub keeps what it reads. It's 3 now, so changes show almost at once, but every visit can cost a few Spotify requests. Raise it if the hub gets busy. Without it, the hub keeps things for five minutes.
 
 ## Read a playlist offline
 

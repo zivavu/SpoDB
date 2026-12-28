@@ -6,14 +6,14 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { openWith } from './connect.mjs';
 import { problem } from './grab.mjs';
-import { body, createHub, fileQueue, listen } from './hub.mjs';
+import { body, createHub, fileQueue, listApps, listen } from './hub.mjs';
 import { checkKey, prove, same } from './remote.mjs';
 import { session } from './spotify.mjs';
 
 const DAY = 86_400_000;
 /** How long Spotify lets a sign-in last. */
 const SIGN_IN_DAYS = 180;
-/** Long enough to spare the Spotify quota on a hub that is always on. */
+/** Long enough to spare the Spotify quota on a hub that is always on. KEEP_SECONDS changes it. */
 const KEEP_MS = 5 * 60_000;
 
 /** `folder` has to survive restarts. It holds the queue and the Spotify sign-in. */
@@ -48,8 +48,10 @@ export function createHost({ key, folder, addressOf, renew, open = openWith, log
   }
   const ready = () => { if (!current) throw problem(503, "This hub isn't set up yet."); return current; };
 
+  /** Where the list of apps is. */
+  const listOf = (saved) => saved?.apps ?? saved?.playlist;
   const hub = createHub({
-    openHub: () => ready().read(ready().saved.playlist), openApp: (id, max) => ready().read(id, max),
+    openHub: () => ready().read(ready().saved.playlist), openList: () => ready().read(listOf(ready().saved)), openApp: (id, max) => ready().read(id, max),
     queue, addressOf, keep: KEEP_MS, log, now, ...options,
   });
 
@@ -59,14 +61,26 @@ export function createHost({ key, folder, addressOf, renew, open = openWith, log
   const actions = {
     async signin({ clientId, playlist, refresh }) {
       if (![clientId, playlist, refresh].every((v) => typeof v === 'string' && v)) throw problem(400, 'Something is missing from the sign-in.');
-      const next = start({ clientId, playlist, refresh, since: now() });
+      const next = start({ clientId, playlist, refresh, apps: current?.saved.apps, since: now() });
       try { await next.read(playlist); } catch (e) { throw problem(502, `Spotify refused the sign-in. ${e.message}`); }
       store(next.saved);
       current = next;
       await reload();
       log('Signed in to Spotify.');
     },
-    status: () => ({ daysLeft: !current || current.ended ? 0 : Math.max(0, Math.ceil(SIGN_IN_DAYS - (now() - current.saved.since) / DAY)) }),
+    async apps({ playlist }) {
+      if (typeof playlist !== 'string' || !/^\w+$/.test(playlist)) throw problem(400, 'Which playlist?');
+      const mine = ready();
+      let db;
+      try { db = await mine.read(playlist); } catch (e) { throw problem(502, `The hub can't read that playlist. ${e.message}`); }
+      if (current !== mine) throw problem(409, 'The hub was signed in again just now. Try once more.');
+      mine.saved.apps = playlist;
+      store(mine.saved);
+      await reload();
+      log(`The list of apps is now in ${playlist}.`);
+      return { apps: listApps(db).length };
+    },
+    status: () => ({ hub: current?.saved.playlist, apps: listOf(current?.saved), daysLeft: !current || current.ended ? 0 : Math.max(0, Math.ceil(SIGN_IN_DAYS - (now() - current.saved.since) / DAY)) }),
     waiting: () => ({ waiting: queue.waiting() }),
     async settle({ id, version }) {
       if (typeof id !== 'string' || typeof version !== 'string') throw problem(400, 'Which app?');
@@ -105,9 +119,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     // The host's proxy puts the visitor's address in a header.
     const header = process.env.VISITOR_HEADER?.toLowerCase();
+    const seconds = Number(process.env.KEEP_SECONDS || NaN);
     const server = await listen(createHost({
       key: process.env.HUB_KEY, folder: process.env.DATA_DIR ?? 'hub-data', log: console.log,
       addressOf: (req) => (header && req.headers[header]) || req.socket.remoteAddress,
+      ...(seconds >= 0 && { keep: seconds * 1000 }),
     }), Number(process.env.PORT ?? 8080), console.log);
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { server.close(() => process.exit()); server.closeIdleConnections(); setTimeout(() => process.exit(), 3000).unref(); });
   } catch (e) { console.error(e.message); process.exitCode = 1; }
