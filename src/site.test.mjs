@@ -153,3 +153,20 @@ test('a damaged file gives an error page, not a crash', async () => {
     assert.equal((await get('/')).status, 200);
   });
 });
+
+test('short text files are stored readable, longer ones packed', async () => {
+  const db = new SpoDB(memoryStore());
+  const files = [['/index.html', Buffer.from('x')], ['/song/a.txt', Buffer.from('C4 "E4" G4 ż')], ['/song/long.txt', Buffer.from('C4 '.repeat(200))], ['/bytes.txt', Buffer.from([0xff, 0xfe])]];
+  await publish(db, files);
+  assert.deepEqual(db.rows('site:/song/a.txt').map((r) => r.title), [JSON.stringify('C4 "E4" G4 ż')]);
+  assert.ok(db.get('site:/song/long.txt').br);
+  assert.deepEqual((await publish(db, files)).updated, []);
+  await serve(loadSite(db), async (get) => {
+    for (const [path, bytes] of files.slice(1)) {
+      for (const headers of [{}, { 'accept-encoding': 'br' }]) {
+        const r = await get(path, { headers });
+        assert.deepEqual(r.headers['content-encoding'] ? brotliDecompressSync(r.body) : r.body, bytes, path);
+      }
+    }
+  });
+});

@@ -5,9 +5,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 import { connect } from './connect.mjs';
 import { SpoDB } from './db.mjs';
+import { FIELD_BYTES } from './log.mjs';
 import { toUri, parseLocal } from './uri.mjs';
 
 const PREFIX = 'site:';
@@ -30,12 +32,19 @@ export function readFolder(dir, at = '') {
   });
 }
 
+/** A .txt file that fits in one row is stored as it is, so its track title can be read. */
+function pack(path, bytes) {
+  const text = bytes.toString();
+  const readable = path.endsWith('.txt') && Buffer.from(text).equals(bytes) && Buffer.byteLength(JSON.stringify(text)) <= FIELD_BYTES;
+  return readable ? text : { br: brotliCompressSync(bytes).toString('base64') };
+}
+
 /** Makes the stored site match the given files, writing only what differs. */
 export async function publish(db, files) {
   if (!files.some(([path]) => path === '/index.html')) throw new Error('The folder has no index.html');
-  const wanted = new Map(files.map(([path, bytes]) => [PREFIX + path, brotliCompressSync(bytes).toString('base64')]));
+  const wanted = new Map(files.map(([path, bytes]) => [PREFIX + path, pack(path, bytes)]));
   await db.refresh();
-  const entries = [...wanted].filter(([key, br]) => db.get(key)?.br !== br).map(([key, br]) => ({ key, value: { br } }));
+  const entries = [...wanted].filter(([key, value]) => !isDeepStrictEqual(db.get(key), value)).map(([key, value]) => ({ key, value }));
   const updated = entries.map((e) => e.key.slice(PREFIX.length));
   const removed = db.scan(PREFIX).map(([key]) => key).filter((key) => !wanted.has(key));
   await db.writeMany([...entries, ...removed.map((key) => ({ key }))]);
@@ -44,16 +53,19 @@ export async function publish(db, files) {
 
 // ----------------------------------------------------------------- serving
 
+const etag = (bytes) => `"${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}"`;
+
 /** The stored files by path. Nothing is unpacked until it is sent. */
 export function loadSite(db) {
   const site = new Map();
   for (const [key, value] of db.scan(PREFIX)) {
-    const br = Buffer.from(value.br, 'base64');
+    const plain = typeof value === 'string';
+    const stored = Buffer.from(plain ? value : value.br, plain ? 'utf8' : 'base64');
     const path = key.slice(PREFIX.length);
     site.set(path, {
-      path, br, bytes: () => brotliDecompressSync(br, { maxOutputLength: MAX_FILE }),
+      path, br: plain ? null : stored, bytes: () => (plain ? stored : brotliDecompressSync(stored, { maxOutputLength: MAX_FILE })),
       type: TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream',
-      etag: `"${createHash('sha256').update(br).digest('hex').slice(0, 16)}"`,
+      etag: etag(stored),
       tracks: db.rows(key).map((r) => ({ title: r.title, seconds: r.duration })),
     });
   }
@@ -114,7 +126,7 @@ async function answer(readSite, req, res) {
     res.writeHead(304, { ETag: file.etag, Vary: 'Accept-Encoding', 'Cache-Control': 'no-cache' });
     return res.end();
   }
-  if (/\bbr\b/.test(req.headers['accept-encoding'] ?? '')) return send(status, { ...headers, 'Content-Encoding': 'br' }, file.br);
+  if (file.br && /\bbr\b/.test(req.headers['accept-encoding'] ?? '')) return send(status, { ...headers, 'Content-Encoding': 'br' }, file.br);
   return send(status, headers, file.bytes());
 }
 
