@@ -50,6 +50,12 @@ Files are compressed first and can take up to about 145 KB each after that. Dele
 
 A `.txt` file that fits in one row is stored as it is, so its track title stays readable. A page can load all the text files of a folder without another request by including `<script type="application/json" data-spodb="/song/"></script>`; the server fills it in.
 
+### The music player
+
+The site in `chiptune/` plays *In the Hall of the Mountain King* from the titles of fake songs. Try it with `node src/site.mjs preview chiptune`, and publish it by adding `chiptune` after the playlist link.
+
+Each file in `chiptune/song/` is one row. Files like `lead-a.txt` hold 16 notes, where `F#4` is a note, `Bm4` and `DM4` are minor and major chords, `-` holds the last note and `.` is silence. Drums use `k`, `s`, `h` and `x`. Files like `part-1.txt` say which of the others to play, and how fast.
+
 ## Format
 
 | Field | Holds |

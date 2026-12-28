@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>None of these songs exist</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="A Spotify playlist of made-up songs whose titles are notes. Together they play In the Hall of the Mountain King.">
+<style>
+  :root { --sky: #8fa8e8; --rock: #2a2f6b; --ink: #1b1e4b; --snow: #fff; }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--rock); color: var(--snow); font: 1rem/1.55 Verdana, "DejaVu Sans", Geneva, sans-serif; }
+  .wrap { max-width: 76rem; margin: auto; padding-inline: clamp(1rem, 4vw, 3rem); }
+
+  .stage { position: relative; background: var(--sky); color: var(--ink); overflow: hidden; }
+  .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  .stage .wrap { position: relative; padding-top: clamp(1.5rem, 5vh, 3.5rem); }
+  .ground { height: clamp(13rem, 38vh, 24rem); }
+  h1 { display: flex; flex-wrap: wrap; gap: 1.1rem 1.6rem; }
+  h1 svg { height: clamp(1.75rem, 4.6vw, 3.5rem); fill: currentColor; }
+  .stage p { max-width: 34rem; margin: 1.25rem 0; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  #play { background: var(--ink); color: var(--snow); font-weight: 700; padding: 0.8rem 1.5rem; min-width: 8.5rem; box-shadow: 0 0.3rem 0 var(--rock); }
+  #motion { cursor: pointer; }
+  #motion input { width: 1.1rem; height: 1.1rem; margin-right: 0.4rem; vertical-align: -0.15rem; accent-color: var(--ink); }
+  #play:active { transform: translateY(0.3rem); box-shadow: none; }
+  #play:disabled { opacity: 0.5; cursor: default; }
+  :focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+
+  /* The overlap hides a hairline where the canvas ends between two pixels. */
+  .below { position: relative; margin-top: -1px; background: var(--rock); }
+  .lanes { padding-block: 0.5rem 3.5rem; }
+  .lane { display: grid; grid-template-columns: 6rem 1fr 12.5rem; align-items: center; gap: 1rem; margin-top: 0.5rem; }
+  .lane b { color: var(--sky); font-weight: 400; }
+  .lane small { color: var(--sky); text-align: right; font-size: 0.8125rem; }
+  .cells { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; }
+  .cells i { font-style: normal; font-size: 0.875rem; text-align: center; line-height: 2.1rem; height: 2.1rem; background: rgb(255 255 255 / 0.08); }
+  .cells i:nth-child(4n + 1) { background: rgb(255 255 255 / 0.15); }
+  .cells i.on { background: var(--sky); color: var(--ink); font-weight: 700; }
+
+  h2 { font-size: 1.5rem; line-height: 1.25; }
+  .about { padding-block: 0 4rem; }
+  .about > p { max-width: 42rem; margin-top: 0.75rem; }
+  a { color: var(--sky); text-underline-offset: 0.2em; }
+  #tracks { list-style: none; padding: 0; margin-top: 1.5rem; }
+  #tracks li { position: relative; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 14rem 3.5rem; gap: 1rem; align-items: center; padding: 0.45rem 0.75rem; }
+  #tracks li:hover { background: rgb(255 255 255 / 0.1); }
+  #tracks li.on { background: var(--sky); color: var(--ink); }
+  #tracks li > :nth-child(n + 3) { color: var(--sky); font-size: 0.875rem; }
+  #tracks li.on > * { color: inherit !important; }
+  #tracks button { text-align: right; font-variant-numeric: tabular-nums; }
+  #tracks button::after { content: ""; position: absolute; inset: 0; }
+  #tracks span { overflow-wrap: anywhere; }
+  #tracks time { text-align: right; font-variant-numeric: tabular-nums; }
+  .foot { padding-block: 0 5rem; }
+  .foot p { max-width: 42rem; margin-top: 0.75rem; }
+  .foot code { font: inherit; color: var(--sky); overflow-wrap: anywhere; }
+
+  @media (max-width: 48rem) {
+    .lane { grid-template-columns: 1fr auto; gap: 0.25rem 1rem; margin-top: 0.9rem; }
+    .cells { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(8, 1fr); }
+    .cells i { font-size: 0.75rem; }
+    #tracks li { grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: 0 0.75rem; padding-inline: 0; }
+    #tracks li > button { grid-row: 1 / 3; }
+    #tracks li > small { grid-column: 2; grid-row: 2; }
+    #tracks li > time { grid-column: 3; grid-row: 1 / 3; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section class="stage">
+    <canvas id="view" aria-hidden="true"></canvas>
+    <div class="wrap">
+      <h1 id="title">None of these songs exist</h1>
+      <p>But play them together and you get Grieg’s <cite>In the Hall of the Mountain King</cite>.</p>
+      <div class="controls"><button id="play" disabled>Play</button><label id="motion" hidden><input type="checkbox" id="move"> Animate the climb</label><span id="part" role="status"></span></div>
+      <div class="ground"></div>
+    </div>
+  </section>
+  <div class="below">
+  <section class="wrap lanes" id="lanes" aria-label="Notes playing now"></section>
+  <section class="wrap about">
+    <h2>The songs</h2>
+    <p id="intro">The song did not load. Reload the page to try again.</p>
+    <ol id="tracks"></ol>
+  </section>
+  <section class="wrap foot">
+    <h2>This page is in the playlist too</h2>
+    <p id="self"></p>
+    <p><a href="https://github.com/zivavu/SpoDB">Get the code for SpoDB</a></p>
+  </section>
+  </div>
+</main>
+<script type="application/json" id="data" data-spodb="/song/"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, text = '', cls = '') => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+let still = calm.matches;
+
+// ---- Headline, drawn as 5x7 pixel letters
+const FONT = { N: [17,25,21,19,17,17,17], O: [14,17,17,17,17,17,14], E: [31,16,16,30,16,16,31], F: [31,16,16,30,16,16,16], T: [31,4,4,4,4,4,4],
+  H: [17,17,17,31,17,17,17], S: [15,16,16,14,1,1,30], G: [14,17,16,23,17,17,14], X: [17,17,10,4,10,17,17], I: [14,4,4,4,4,4,14] };
+{
+  const h1 = $('title'), text = h1.textContent;
+  h1.setAttribute('aria-label', text);
+  h1.innerHTML = text.toUpperCase().split(' ').map((word) => {
+    let d = '';
+    [...word].forEach((c, n) => FONT[c].forEach((bits, y) => {
+      for (let x = 0; x < 5; x++) if (bits >> (4 - x) & 1) d += `M${n * 6 + x} ${y}h1v1h-1z`;
+    }));
+    return `<svg viewBox="0 0 ${word.length * 6 - 1} 7" shape-rendering="crispEdges" aria-hidden="true"><path d="${d}"/></svg>`;
+  }).join('');
+}
+
+// ---- Reading the rows. A pattern is 16 notes; a part says which patterns to play.
+let data = { files: [], page: [], playlist: null };
+try { data = JSON.parse($('data').textContent); } catch { /* the page then says that the song did not load */ }
+const CHANNELS = ['lead', 'harmony', 'bass', 'drums'];
+const NAMES = { lead: 'Lead', harmony: 'Harmony', bass: 'Bass', drums: 'Drums' };
+const PALETTES = [
+  { sky: '#8fa8e8', far: '#7189d3', rock: '#2a2f6b', ink: '#1b1e4b' },
+  { sky: '#ffb38a', far: '#f0906f', rock: '#5b2350', ink: '#3a1238' },
+  { sky: '#ff6a55', far: '#d9403f', rock: '#3d0f30', ink: '#2b0620' },
+  { sky: '#ffd23f', far: '#f5ac2a', rock: '#1f1a4f', ink: '#1f1a4f' },
+];
+const rows = data.files.map((f) => ({ ...f, name: f.path.replace(/^.*\/|\.txt$/g, ''), tokens: f.text.trim().split(/\s+/) }));
+const byName = new Map(rows.map((r) => [r.name, r]));
+
+const SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+/** "F#4" is one note, "F#M4" and "F#m4" are chords; the result is MIDI note numbers. */
+function pitches(token) {
+  const m = token?.match(/^([A-G])([#b]?)([mM]?)(\d)$/);
+  if (!m) return null;
+  const root = SEMI[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0) + 12 * (Number(m[4]) + 1);
+  return m[3] ? [root, root + (m[3] === 'm' ? 3 : 4), root + 7] : [root];
+}
+const isNote = (channel, token) => (channel === 'drums' ? /^[kshx]$/.test(token) : pitches(token) !== null);
+
+const parts = rows.filter((r) => /^part-\d+$/.test(r.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true })).map((row, index) => {
+  const [name, tempo = '', ...lines] = row.text.split('|').map((s) => s.trim());
+  const [from, to = from] = tempo.split('>').map((n) => Math.min(400, Math.max(40, Number(n) || 120)));
+  const plan = Object.fromEntries(lines.map((l) => { const [ch, ...rest] = l.split(/\s+/); return [ch, rest.join('')]; }));
+  return { row, index, name, from, to, plan, bars: Math.max(0, ...CHANNELS.map((c) => plan[c]?.length ?? 0)) };
+});
+
+/** Turns [{ patterns, bpm(i) }] into timed steps and notes. A step is an eighth note. */
+function arrange(blocks) {
+  const steps = [], notes = [];
+  let time = 0;
+  for (const { part, patterns, bpm } of blocks) {
+    for (let i = 0; i < 16; i++) {
+      const duration = 30 / bpm(i);
+      steps.push({ time, duration, part, patterns, at: i });
+      time += duration;
+    }
+  }
+  for (const channel of CHANNELS) {
+    let last = null;
+    steps.forEach((s) => {
+      const token = s.patterns[channel]?.tokens[s.at];
+      if (token === '-' && last) last.length += s.duration;
+      else if (token && isNote(channel, token)) notes.push(last = { time: s.time, length: s.duration, channel, token });
+      else last = null;
+    });
+  }
+  return { steps, notes: notes.sort((a, b) => a.time - b.time), length: time };
+}
+const song = arrange(parts.flatMap((part) => Array.from({ length: part.bars }, (_, bar) => ({
+  part,
+  patterns: Object.fromEntries(CHANNELS.map((c) => [c, byName.get(`${c}-${part.plan[c]?.[bar]}`)])),
+  bpm: (i) => part.from + (part.to - part.from) * (bar * 16 + i) / (part.bars * 16),
+}))));
+
+// ---- Sound: two pulse waves, a triangle and noise, like an old console
+let ctx, waves, hiss;
+function startAudio() {
+  ctx = new AudioContext();
+  const pulse = (duty) => {
+    const real = new Float32Array(48), imag = new Float32Array(48);
+    for (let n = 1; n < 48; n++) { real[n] = Math.sin(2 * Math.PI * n * duty) / (n * Math.PI); imag[n] = (1 - Math.cos(2 * Math.PI * n * duty)) / (n * Math.PI); }
+    return ctx.createPeriodicWave(real, imag);
+  };
+  waves = { lead: pulse(0.25), harmony: pulse(0.125) };
+  hiss = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const samples = hiss.getChannelData(0);
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+}
+const hertz = (midi) => 440 * 2 ** ((midi - 69) / 12);
+const DRUMS = { s: ['bandpass', 1900, 0.13, 0.5], h: ['highpass', 8000, 0.04, 0.22], x: ['highpass', 2500, 0.9, 0.45] };
+
+function sound({ channel, token, length }, t, out) {
+  const gain = ctx.createGain();
+  gain.connect(out);
+  let source, end;
+  if (channel === 'drums' && token !== 'k') {
+    const [type, frequency, decay, level] = DRUMS[token];
+    const filter = new BiquadFilterNode(ctx, { type, frequency });
+    source = new AudioBufferSourceNode(ctx, { buffer: hiss });
+    source.connect(filter).connect(gain);
+    end = t + decay;
+    gain.gain.setValueAtTime(level, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, end);
+  } else {
+    source = new OscillatorNode(ctx, { type: 'triangle' });
+    source.connect(gain);
+    if (channel === 'drums') {
+      end = t + 0.12;
+      source.frequency.setValueAtTime(170, t);
+      source.frequency.exponentialRampToValueAtTime(45, t + 0.09);
+      gain.gain.setValueAtTime(0.7, t);
+      gain.gain.linearRampToValueAtTime(0, end);
+    } else {
+      const chord = pitches(token).map(hertz);
+      end = t + length * 0.92;
+      if (channel !== 'bass') source.setPeriodicWave(waves[channel]);
+      // Chords are played as very fast arpeggios, since a channel has one voice.
+      if (chord.length === 1) source.frequency.setValueAtTime(chord[0], t);
+      else for (let i = 0; t + i * 0.022 < end; i++) source.frequency.setValueAtTime(chord[i % 3], t + i * 0.022);
+      const level = { lead: 0.42, harmony: 0.2, bass: 0.5 }[channel];
+      gain.gain.setValueAtTime(level, t);
+      gain.gain.linearRampToValueAtTime(channel === 'bass' ? level : level * 0.45, end - 0.012);
+      gain.gain.linearRampToValueAtTime(0, end);
+    }
+  }
+  source.onended = () => gain.disconnect();
+  source.start(t);
+  source.stop(end);
+}
+
+// ---- Playing. Notes are queued a little ahead, so a busy page does not stutter.
+let run = null; // { score, out, now, seen, zero, next, timer }
+async function play(score, fromStep = 0) {
+  halt();
+  if (!ctx) startAudio();
+  await ctx.resume();
+  halt();
+  const out = new GainNode(ctx, { gain: 0.28 });
+  out.connect(ctx.destination);
+  const start = score.steps[fromStep].time;
+  const mine = run = { score, out, now: -Infinity, seen: 0, zero: ctx.currentTime + 0.1 - start, next: score.notes.findIndex((n) => n.time >= start - 1e-6) };
+  if (mine.next < 0) mine.next = score.notes.length;
+  const queue = () => {
+    while (mine.next < score.notes.length && mine.zero + score.notes[mine.next].time < ctx.currentTime + 1.6) {
+      const note = score.notes[mine.next++];
+      sound(note, Math.max(ctx.currentTime, mine.zero + note.time), out);
+    }
+  };
+  queue();
+  mine.timer = setInterval(queue, 100);
+  label();
+  requestAnimationFrame(frame);
+}
+function halt() {
+  if (!run) return;
+  clearInterval(run.timer);
+  run.out.disconnect();
+  run = null;
+}
+const playing = () => run && ctx.state === 'running';
+const label = () => { $('play').textContent = playing() ? 'Pause' : run ? 'Resume' : 'Play'; };
+
+$('play').onclick = async () => {
+  if (run && run.score !== song) await play(song);
+  else if (!run) await play(song);
+  else if (ctx.state === 'running') await ctx.suspend();
+  else { await ctx.resume(); requestAnimationFrame(frame); }
+  label();
+};
+
+// ---- What is on screen
+const lanes = Object.fromEntries(CHANNELS.map((channel) => {
+  const lane = el('div', '', 'lane'), cells = el('div', '', 'cells'), source = el('small', 'silent');
+  for (let i = 0; i < 16; i++) cells.append(el('i'));
+  lane.append(el('b', NAMES[channel]), cells, source);
+  $('lanes').append(lane);
+  return [channel, { cells: [...cells.children], source, row: null }];
+}));
+
+let shown = null;
+function show(step) {
+  if (step === shown) return;
+  shown = step;
+  const active = new Set([step?.part?.row]);
+  for (const channel of CHANNELS) {
+    const lane = lanes[channel], row = step?.patterns[channel];
+    active.add(row);
+    if (row !== lane.row) {
+      lane.row = row;
+      lane.cells.forEach((c, i) => { const t = row?.tokens[i] ?? ''; c.textContent = t === '.' || t === '-' ? '' : t; });
+      lane.source.textContent = row ? `${row.name}.txt, ${clock(row.tracks[0].seconds)}` : 'silent';
+    }
+    // A held note stays lit where it started.
+    let at = step && row ? step.at : -1;
+    while (at > 0 && row.tokens[at] === '-') at--;
+    lane.cells.forEach((c, i) => c.classList.toggle('on', i === at && c.textContent !== ''));
+  }
+  for (const r of rows) r.li?.classList.toggle('on', active.has(r));
+  $('part').textContent !== (step?.part?.name ?? '') && ($('part').textContent = step?.part?.name ?? '');
+  if (step?.part) paint(PALETTES[step.part.index % PALETTES.length]);
+}
+let palette = PALETTES[0];
+function paint(p) {
+  palette = p;
+  for (const k of ['sky', 'rock', 'ink']) document.documentElement.style.setProperty(`--${k}`, p[k]);
+}
+
+// ---- The mountain: one ledge per step, as high as the lead note played there
+const view = $('view'), g = view.getContext('2d');
+const STEP = 9;
+let unit = 4, position = 0; // unit: screen pixels per art pixel
+const ledge = [];
+{
+  let last = 59;
+  for (const s of song.steps) { last = pitches(s.patterns.lead?.tokens[s.at])?.[0] ?? last; ledge.push(last); }
+}
+const lowest = Math.min(...ledge), range = Math.max(12, Math.max(...ledge) - lowest);
+const KING = ['...Y.Y.Y....', '...YYYYY....', '...KKKKK....', '..KSSSKSK...', '..KSSSSSSS..', '..KWWWWWK...', '.KGWWWWWGK..', 'KGGGWWWGGGK.', 'KGGGGWGGGGK.', 'KGGGGGGGGGK.', '.KGGGGGGGK..', '..KKKKKKK...'];
+const FEET = [['..KK...KK...', '............'], ['...KK.KK....', '....K.K.....']];
+const COLORS = { Y: '#ffe14d', S: '#f7c59f', W: '#ffffff', G: '#1c9a78' };
+
+function resize() {
+  const { clientWidth: w, clientHeight: h } = view;
+  unit = Math.round(Math.max(3, Math.round(w / 330)) * devicePixelRatio);
+  view.width = Math.round(w * devicePixelRatio);
+  view.height = Math.round(h * devicePixelRatio);
+  draw();
+}
+/** Steady pseudo-random numbers, so the scenery stays put while it scrolls. */
+const speck = (a, b) => { const n = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return n - Math.floor(n); };
+
+function draw() {
+  if (!view.width || !ledge.length) return;
+  const W = Math.ceil(view.width / unit), H = Math.ceil(view.height / unit);
+  const room = Math.round(document.querySelector('.ground').clientHeight * devicePixelRatio / unit);
+  const height = (i) => {
+    const m = ledge[Math.max(0, Math.min(ledge.length - 1, i))];
+    return Math.round(5 + (m - lowest) / range * (room - 27));
+  };
+  const at = Math.min(position, ledge.length - 1), step = Math.floor(at), part = at - step;
+  const kingX = Math.round(W * 0.3);
+  // Moves whatever is drawn next, in steps of one screen pixel rather than one art pixel.
+  const shift = (x, y = 0) => g.setTransform(unit, 0, 0, unit, Math.round(x * unit), view.height - H * unit + Math.round(y * unit));
+  // With reduced motion the view turns like a page instead of scrolling.
+  const page = W < 16 * STEP + 24 ? 8 : 16;
+  const camera = still ? Math.floor(step / page) * page * STEP - 12 : at * STEP - kingX;
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.clearRect(0, 0, view.width, view.height);
+
+  // Far peaks
+  const drift = camera * 0.25;
+  shift(-drift);
+  for (let wx = Math.floor(drift); wx <= drift + W; wx++) {
+    const i = Math.floor(wx / 58);
+    let peak = 0;
+    for (let k = i - 1; k <= i + 1; k++) peak = Math.max(peak, room * (0.4 + speck(k, 3) * 0.4) - Math.abs(wx - (k * 58 + 29 + speck(k, 7) * 16)) * 0.95);
+    peak = Math.round(peak);
+    g.fillStyle = palette.far;
+    g.fillRect(wx, H - peak, 1, peak);
+  }
+
+  // Ledges
+  shift(-camera);
+  const first = Math.floor(camera / STEP) - 1;
+  for (let i = first; i * STEP - camera < W + STEP; i++) {
+    const x = i * STEP - (STEP >> 1), top = H - height(i);
+    g.fillStyle = palette.rock;
+    g.fillRect(x, top, STEP, H - top);
+    g.fillStyle = '#fff';
+    g.fillRect(x, top, STEP, 2);
+    for (let k = 0; k < STEP; k++) if (speck(i * STEP + k, 1) > 0.55) g.fillRect(x + k, top + 2, 1, speck(i, k) > 0.6 ? 2 : 1);
+    g.globalAlpha = 0.09;
+    for (let y = 0; y < H - top - 8; y += 5) if (speck(i, y + top) > 0.62) g.fillRect(x + Math.floor(speck(y, i) * 5), top + 6 + y, 4, 2);
+    g.globalAlpha = 1;
+  }
+
+  // Flag on the last ledge
+  const flagX = (ledge.length - 1) * STEP + 7, flagY = H - height(ledge.length - 1);
+  g.fillStyle = palette.ink; g.fillRect(flagX, flagY - 20, 1, 20);
+  g.fillStyle = COLORS.G; g.fillRect(flagX + 1, flagY - 20, 9, 6);
+
+  // The king lands on each ledge exactly when its note sounds.
+  const from = height(step), to = height(step + 1);
+  const hop = still || !part ? 0 : Math.sin(part * Math.PI) * (3 + Math.abs(to - from) * 0.25);
+  const lift = still ? from : from + (to - from) * part + hop;
+  shift((still ? step : at) * STEP - camera - 5, H - lift - KING.length - 2);
+  [...KING, ...FEET[hop > 1 ? 1 : 0]].forEach((line, dy) => [...line].forEach((c, dx) => {
+    if (c === '.') return;
+    g.fillStyle = COLORS[c] ?? palette.ink;
+    g.fillRect(dx, dy, 1, 1);
+  }));
+}
+
+function frame() {
+  if (!run) return;
+  const { steps, length } = run.score;
+  // The audio clock ticks unevenly, so count in real time and only lean towards it.
+  const heard = ctx.currentTime - run.zero - (ctx.outputLatency || 0), real = performance.now() / 1000;
+  run.now += real - run.seen;
+  run.seen = real;
+  run.now = Math.abs(heard - run.now) < 0.1 ? run.now + (heard - run.now) * 0.03 : heard;
+  const { now } = run;
+  if (now >= length + 0.2) {
+    halt();
+    show(null);
+    label();
+    return;
+  }
+  let low = 0, high = steps.length - 1;
+  while (low < high) { const mid = (low + high + 1) >> 1; if (steps[mid].time <= now) low = mid; else high = mid - 1; }
+  const step = steps[low];
+  show(step);
+  if (run.score === song) {
+    position = low + Math.max(0, Math.min(1, (now - step.time) / step.duration));
+    draw();
+  }
+  if (playing()) requestAnimationFrame(frame);
+}
+
+// ---- The track list
+const wait = performance.getEntriesByType('navigation')[0]?.serverTiming?.find((t) => t.name === 'spotify');
+if (song.steps.length) {
+  $('intro').textContent = `Each title below is 16 notes, or a plan for which titles to play when. Your browser reads them and makes the sound. Press a number to hear one on its own.`;
+  const order = [...parts.map((p) => p.row), ...CHANNELS.flatMap((c) => rows.filter((r) => r.name.startsWith(`${c}-`)))];
+  $('tracks').append(...order.map((row, i) => {
+    const li = row.li = el('li'), button = el('button', String(i + 1));
+    const part = parts.find((p) => p.row === row), channel = row.name.split('-')[0];
+    button.setAttribute('aria-label', part ? `Play from ${part.name}` : `Play ${row.name}`);
+    button.onclick = () => (part
+      ? play(song, song.steps.findIndex((s) => s.part === part))
+      : play(arrange([{ patterns: { [channel]: row }, bpm: () => 150 }])));
+    li.append(button, el('span', row.text), el('small', `site:${row.path}`), el('time', clock(row.tracks[0].seconds)));
+    return li;
+  }));
+  $('play').disabled = false;
+}
+$('self').append(
+  `The page you are reading takes another ${data.page.length} songs. The first one is called `,
+  el('code', data.page[0]?.title ?? '?'),
+  wait ? `. A small server just read all of it from Spotify in ${wait.duration} ms, and it keeps no copy.` : '.',
+);
+if (data.playlist?.startsWith('https://open.spotify.com/playlist/')) {
+  const p = el('p'), a = el('a', 'See the songs in Spotify');
+  a.href = data.playlist;
+  p.append(a);
+  $('self').after(p);
+}
+new ResizeObserver(resize).observe(view);
+// People who asked their system for less motion can still choose to see the climb.
+const setMotion = () => { $('motion').hidden = !calm.matches; still = calm.matches && !$('move').checked; draw(); };
+calm.addEventListener('change', setMotion);
+$('move').onchange = setMotion;
+setMotion();
+</script>
+</body>
+</html>
