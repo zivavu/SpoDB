@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SpoDB } from './db.mjs';
-import { approve, createHub, fileQueue, listApps, listWaiting, onlyApp, outside, packPage, publishFront, readApp, remember, review } from './hub.mjs';
+import { approve, createHub, fileQueue, listApps, listWaiting, memoryQueue, onlyApp, outside, packPage, publishFront, readApp, remember, review } from './hub.mjs';
 import { memoryStore } from './site.mjs';
 import { fetchPlaylist } from './spotify.mjs';
 import { parseLocal } from './uri.mjs';
@@ -17,7 +17,7 @@ const LINK = (id) => `https://open.spotify.com/playlist/${id}?si=abc`;
 
 /** A hub over in-memory playlists. `paste` puts packed songs in one. */
 async function world(options = {}) {
-  const hub = new SpoDB(memoryStore()), playlists = new Map(), sent = [], w = { hub, sent, reads: 0, time: 0, openHub: async () => hub };
+  const hub = new SpoDB(memoryStore()), playlists = new Map(), queue = memoryQueue(), w = { hub, queue, reads: 0, time: 0, openHub: async () => hub };
   w.paste = (id, text) => playlists.set(id, text.split('\n').map(parseLocal));
   w.open = async (id) => {
     w.reads++;
@@ -27,7 +27,7 @@ async function world(options = {}) {
   };
   const server = createServer(createHub({
     openHub: () => w.openHub(), openApp: w.open, now: () => w.time,
-    queue: { waiting: () => sent, send: async (app) => sent.push(app) }, ...options,
+    queue, ...options,
   }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -38,48 +38,81 @@ async function world(options = {}) {
 }
 const run = (name, fn, options) => test(name, async () => { const w = await world(options); try { await fn(w); } finally { w.close(); } });
 
-run('a page goes from HTML to songs to an approved app', async (w) => {
+run('a page goes from HTML to songs to an app that is up at once', async (w) => {
   const packed = await (await w.post('/api/pack', HTML)).json();
   assert.equal(packed.text.split('\n').length, packed.songs);
   w.paste('one', packed.text);
-  const reply = await w.post('/api/submit', { link: LINK('one'), name: ' My\n<app> ', by: 'Ala' });
-  assert.deepEqual([reply.status, await reply.json()], [200, { name: 'My <app>', songs: packed.songs }]);
-  assert.equal((await w.get('/raw/one')).status, 404, 'hidden until approved');
+  const send = async (name) => { const r = await w.post('/api/submit', { link: LINK('one'), name, by: 'Ala' }); return [r.status, await r.json()]; };
+  assert.deepEqual(await send(' My\n<app> '), [200, { id: 'one', name: 'My <app>', songs: packed.songs, known: false }]);
 
-  await approve(w.hub, w.sent[0]);
-  w.time += 61_000;
-  assert.deepEqual(await (await w.get('/api/apps')).json(), [{ id: 'one', name: 'My <app>', by: 'Ala', songs: packed.songs }]);
+  const listed = [{ id: 'one', name: 'My <app>', by: 'Ala', songs: packed.songs }];
+  const apps = async () => (await w.get('/api/apps')).json();
+  assert.deepEqual(await apps(), listed);
   const raw = await w.get('/raw/one');
   assert.equal(await raw.text(), HTML);
   assert.match(raw.headers.get('content-security-policy'), /^sandbox (?!.*allow-same-origin).*default-src 'none'/);
   const shown = await (await w.get('/app/one')).text();
   assert.ok(shown.includes('My &#60;app&#62;') && !shown.includes('<app>'));
-  assert.equal((await w.post('/api/submit', { link: LINK('one'), name: 'Again' })).status, 409);
+
+  // It moves to the playlist once someone has checked it.
+  const [sent] = w.queue.waiting();
+  await approve(w.hub, sent);
+  await w.queue.settle(sent);
+  w.time += 61_000;
+  assert.deepEqual(await apps(), listed);
+  assert.deepEqual(await send('Stolen name'), [200, { id: 'one', name: 'My <app>', songs: packed.songs, known: true }]);
+  assert.deepEqual([await apps(), w.queue.waiting()], [listed, []]);
 });
 
-run('waiting apps are counted for everyone but named only for the owner', async (w) => {
-  const count = async () => (await (await w.get('/api/waiting')).text());
-  assert.equal(await count(), '{"waiting":0}');
-  assert.equal(listWaiting(w.sent), 'Nothing is waiting for review.');
-  w.time = Date.UTC(2026, 0, 2, 12);
-  w.paste('one', (await packPage(HTML)).text);
-  await w.post('/api/submit', { link: LINK('one'), name: 'Rude name', by: 'Ala' });
-  assert.equal(await count(), '{"waiting":1}');
-  const list = listWaiting([...w.sent, { id: 'old', name: 'B', by: '', songs: 1 }]);
-  assert.match(list, /^2 apps are waiting for review\.\n\nRude name by Ala, \d+ songs?\n  sent      2 Jan 2026.*\n  playlist  https:\/\/open\.spotify\.com\/playlist\/one\n  review    node src\/hub\.mjs review "https:\/\/open\.spotify\.com\/playlist\/one"\n\nB, 1 song\n  playlist /);
+test('unchecked apps are listed with their commands', () => {
+  assert.equal(listWaiting([]), 'Every app is checked.');
+  const list = listWaiting([{ id: 'one', name: 'A', by: 'Ala', songs: 2, at: Date.UTC(2026, 0, 2, 12) }, { id: 'old', name: 'B', by: '', songs: 1 }]);
+  assert.match(list, /^2 apps are on the hub and nobody has checked them yet\.\n\nA by Ala, 2 songs\n  sent      2 Jan 2026.*\n  playlist  https:\/\/open\.spotify\.com\/playlist\/one\n  review    node src\/hub\.mjs review "https:\/\/open\.spotify\.com\/playlist\/one"\n  remove    node src\/hub\.mjs remove "https:\/\/open\.spotify\.com\/playlist\/one"\n\nB, 1 song\n  playlist /);
   assert.match(list, /\n\nTo review all of them: node src\/hub\.mjs review$/);
   assert.deepEqual(onlyApp([{ id: 'one' }, { id: 'two' }], LINK('two')), [{ id: 'two' }]);
-  assert.throws(() => onlyApp([{ id: 'one' }], LINK('two')), /No app in that playlist/);
+  assert.throws(() => onlyApp([{ id: 'one' }], LINK('two')), /nothing to check/);
 });
 
-run('an app that changed after approval is not shown', async (w) => {
+run('a changed app shows its new version, and has to be checked again', async (w) => {
+  const old = (await packPage(HTML)).text;
+  w.paste('one', old);
+  await approve(w.hub, { ...(await readApp('one', w.open)), name: 'A', by: '' });
+  const page = async () => (await w.get('/raw/one')).text();
+  assert.equal(await page(), HTML);
+  // Pasted below the old version, without clearing the playlist.
+  w.paste('one', `${old}\n${(await packPage(`${HTML}<p>new`)).text}`);
+  assert.deepEqual([await page(), w.queue.waiting()], [HTML, []], 'the last copy, for a minute');
+  w.time += 61_000;
+  assert.deepEqual(await Promise.all([page(), page()]), [`${HTML}<p>new`, `${HTML}<p>new`]);
+  assert.deepEqual(w.queue.waiting().map((a) => [a.id, a.name]), [['one', 'A']]);
+  assert.equal((await (await w.get('/api/apps')).json()).length, 1);
+
+  // Sending it again is the way to skip the minute.
+  w.paste('one', old);
+  await w.post('/api/submit', { link: LINK('one'), name: 'A' });
+  assert.equal(await page(), HTML);
+});
+
+run('a removed app is gone, and only the owner can let it back in', async (w) => {
   w.paste('one', (await packPage(HTML)).text);
+  const send = async () => (await w.post('/api/submit', { link: LINK('one'), name: 'A' })).status;
   await approve(w.hub, { ...(await readApp('one', w.open)), name: 'A', by: '' });
   assert.equal((await w.get('/raw/one')).status, 200);
-  w.paste('one', (await packPage(`${HTML}<p>new`)).text);
-  assert.equal((await w.get('/raw/one')).status, 200, 'the approved copy, for a minute');
-  w.time += 61_000;
-  for (const path of ['/raw/one', '/app/one']) assert.equal((await w.get(path)).status, 409);
+  await w.queue.remove('one');
+  assert.deepEqual(await (await w.get('/api/apps')).json(), []);
+  for (const path of ['/raw/one', '/app/one']) assert.equal((await w.get(path)).status, 404);
+  const reads = w.reads;
+  assert.deepEqual([await send(), w.reads], [403, reads]);
+  await w.queue.allow('one');
+  assert.equal(await send(), 200);
+});
+
+run('new apps are turned away when too many are unchecked, but the others still work', async (w) => {
+  for (const id of ['one', 'two']) w.paste(id, (await packPage(HTML)).text);
+  const send = async (id) => (await w.post('/api/submit', { link: LINK(id), name: id })).status;
+  assert.equal(await send('one'), 200);
+  for (let i = 0; i < 499; i++) await w.queue.send({ id: `x${i}`, version: 'x', at: 0 });
+  assert.deepEqual([await send('two'), await send('one')], [503, 200]);
 });
 
 run('sending explains what is wrong', async (w) => {
@@ -95,7 +128,7 @@ run('sending explains what is wrong', async (w) => {
     assert.equal(got, status, error);
     assert.match(error, words);
   }
-  assert.equal(w.sent.length, 0);
+  assert.equal(w.queue.waiting().length, 0);
   assert.equal((await w.post('/api/submit', 'null')).status, 400);
   for (let i = 0; i < 10; i++) await send({ link: LINK('gone') });
   const reads = w.reads;
@@ -201,24 +234,29 @@ test('visits at the same time share one read', async () => {
   assert.equal(await get('a', { fresh: true }), 2);
 });
 
-run('a review shows each app and stores only the approved ones', async (w) => {
-  const text = (await packPage(HTML)).text, queue = { settled: [], settle(e) { this.settled.push(e.id); }, waiting: () => w.sent };
-  for (const id of ['yes', 'no', 'later', 'changed', 'gone']) {
+run('a review shows each app, keeps some and takes others down', async (w) => {
+  const text = (await packPage(HTML)).text;
+  for (const id of ['yes', 'no', 'later', 'changed', 'gone', 'dead']) {
     w.paste(id, text);
-    w.sent.push({ id, name: id, by: '', version: (await readApp(id, w.open)).version, songs: 1 });
+    await w.queue.send({ id, name: id, by: '', version: (await readApp(id, w.open)).version, songs: 1 });
   }
+  await approve(w.hub, { id: 'no', name: 'no', by: '', version: 'older', songs: 1 });
   w.paste('changed', (await packPage(`${HTML}<p>new`)).text);
-  w.sent[4].id = 'deleted';
-  const replies = ['y', 'n', ''], lines = [];
-  const ask = async () => {
-    const shown = await fetch(lines.at(-1).match(/http:\/\/127\S+/)[0]);
-    assert.equal(await shown.text(), HTML);
-    assert.match(shown.headers.get('content-security-policy'), /^sandbox /);
+  for (const id of ['gone', 'dead']) w.paste(id, 'spotify:local:a:b:c:1');
+  const replies = ['y', 'n', '', 'y', '', 'y'], lines = [];
+  const ask = async (question) => {
+    if (question.startsWith('Keep')) {
+      const shown = await fetch(lines.findLast((l) => /127/.test(l)).match(/http:\/\/127\S+/)[0]);
+      assert.ok((await shown.text()).startsWith(HTML));
+      assert.match(shown.headers.get('content-security-policy'), /^sandbox /);
+    }
     return replies.shift();
   };
-  await review({ db: w.hub, openOther: w.open, queue, ask, log: (l) => lines.push(l) });
-  assert.deepEqual(listApps(w.hub).map((a) => a.id), ['yes']);
-  assert.deepEqual([queue.settled, replies], [['yes', 'no', 'changed'], []]);
+  await review({ db: w.hub, openOther: w.open, queue: w.queue, ask, log: (l) => lines.push(l) });
+  const kept = listApps(w.hub);
+  assert.deepEqual(kept.map((a) => a.id).sort(), ['changed', 'yes']);
+  assert.equal(kept.find((a) => a.id === 'changed').version, (await readApp('changed', w.open)).version, 'the version that was shown');
+  assert.deepEqual([w.queue.waiting().map((a) => a.id), [...w.queue.removed()], replies], [['later', 'gone'], ['no', 'dead'], []]);
 });
 
 test('the author hears about everything the hub will not load', () => {
@@ -241,6 +279,10 @@ test('the queue keeps the newest undecided version of each app', () => {
     assert.deepEqual(versions(), ['a2', 'b1']);
     q.settle({ id: 'a', version: 2 });
     assert.deepEqual(versions(), ['b1']);
+    q.remove('b');
+    assert.deepEqual([versions(), [...q.removed()]], [[], ['b']]);
+    q.allow('b');
+    assert.deepEqual([versions(), [...q.removed()]], [[], []]);
   } finally { rmSync(dir, { recursive: true }); }
 });
 

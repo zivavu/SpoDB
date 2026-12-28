@@ -57,7 +57,7 @@ export function createHost({ key, folder, addressOf, renew, open = openWith, log
   });
 
   /** The next visit tries again if this fails. */
-  const reload = async () => { try { await hub.refresh(); } catch (e) { log(e.message); } };
+  const reload = async (id) => { try { await hub.refresh(id); } catch (e) { log(e.message); } };
 
   const actions = {
     async signin({ clientId, playlist, refresh }) {
@@ -85,10 +85,23 @@ export function createHost({ key, folder, addressOf, renew, open = openWith, log
     waiting: () => ({ waiting: queue.waiting() }),
     async settle({ id, version }) {
       if (typeof id !== 'string' || typeof version !== 'string') throw problem(400, 'Which app?');
-      queue.settle({ id, version });
-      await reload();
+      await queue.settle({ id, version });
+      await reload(id);
     },
-    refresh: reload,
+    /** Tells whether the app is in the list in the playlist too, which only the owner can change. */
+    async remove({ id }) {
+      if (typeof id !== 'string' || !/^\w+$/.test(id)) throw problem(400, 'Which app?');
+      const listed = await hub.has(id).catch(() => true);
+      if (!listed && !queue.waiting().some((a) => a.id === id)) throw problem(404, 'That app is not on the hub.');
+      await queue.remove(id);
+      log(`Removed ${id}.`);
+      return { listed };
+    },
+    async allow({ id }) {
+      if (typeof id !== 'string' || !queue.removed().has(id)) throw problem(404, "That app wasn't removed.");
+      await queue.allow(id);
+    },
+    refresh: () => reload(),
   };
 
   async function admin(req, res, action) {

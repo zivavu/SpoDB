@@ -62,13 +62,22 @@ test('a hub on a server is signed in, reviewed and restarted from afar', async (
     w = await host();
     remote = remoteHub(w.base, KEY);
     assert.equal(await remote.daysLeft(), 180);
-    assert.deepEqual(await (await fetch(`${w.base}/api/apps`)).json(), []);
+    assert.equal((await (await fetch(`${w.base}/api/apps`)).json()).length, 1);
     assert.equal(JSON.parse(readFileSync(join(folder, 'signin.json'), 'utf8')).refresh, s.valid);
 
     await review({ db, openOther: s.open(async () => 'pc'), queue: remote.queue, ask: async () => 'y', log: () => {} });
     assert.deepEqual(await remote.queue.waiting(), []);
     assert.equal(listApps(db).length, 1);
     assert.equal(await (await fetch(`${w.base}/raw/someoneelse`)).text(), '<title>Hi</title>', 'shown at once, without waiting for the old list to expire');
+
+    // Taking an app down works at once, even while it is still in the playlist.
+    const shown = async () => (await fetch(`${w.base}/raw/someoneelse`)).status;
+    assert.deepEqual(await remote.queue.remove('someoneelse'), { listed: true });
+    assert.equal(await shown(), 404);
+    await remote.queue.allow('someoneelse');
+    assert.equal(await shown(), 200);
+    await assert.rejects(remote.queue.remove('neversent'), /not on the hub/);
+    await assert.rejects(remote.queue.allow('neversent'), /wasn't removed/);
 
     s.valid = 'revoked';
     s.time += 3_600_000;
@@ -120,7 +129,7 @@ test('the list of apps can live in a playlist of its own', async () => {
 test('nothing private works without the key', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'spodb-host-')), w = await serve(createHost({ key: KEY, folder }));
   try {
-    for (const path of ['waiting', 'settle', 'signin', 'apps', 'status', 'refresh', 'nothing']) {
+    for (const path of ['waiting', 'settle', 'remove', 'allow', 'signin', 'apps', 'status', 'refresh', 'nothing']) {
       for (const headers of [{}, { authorization: `Bearer ${KEY}x` }]) assert.equal((await fetch(`${w.base}/api/admin/${path}`, { method: 'POST', body: '{}', headers })).status, 403, path);
     }
     const headers = { authorization: `Bearer ${KEY}` };

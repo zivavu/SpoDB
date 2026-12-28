@@ -46,6 +46,8 @@ export function remoteHub(address, key, fetchImpl = fetch) {
     queue: {
       waiting: async () => (await ask('waiting')).waiting,
       settle: ({ id, version }) => ask('settle', { id, version }),
+      remove: (id) => ask('remove', { id }),
+      allow: (id) => ask('allow', { id }),
     },
   };
 }

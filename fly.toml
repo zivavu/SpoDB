@@ -23,7 +23,7 @@ primary_region = "fra"
   # This address doesn't touch Spotify.
   [[http_service.checks]]
     method = "GET"
-    path = "/api/waiting"
+    path = "/api/health"
     interval = "60s"
     timeout = "5s"
     grace_period = "15s"

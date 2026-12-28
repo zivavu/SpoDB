@@ -97,7 +97,6 @@
   </header>
   <main>
     <ul id="shelf" aria-label="Apps"><li><p>Loading the apps</p></li></ul>
-    <p class="more" id="waiting" hidden></p>
     <p class="more">Have a playlist that isn't here? <a href="/reader">Open it in the reader</a>. It needs only the songs you copy from Spotify.</p>
     <section class="add" id="add">
       <h2>Add your app</h2>
@@ -137,10 +136,10 @@
             <label class="wide">Playlist link <input type="url" name="link" required placeholder="https://open.spotify.com/playlist/..."></label>
             <label>App name <input type="text" name="name" maxlength="60" required></label>
             <label><span>Your name <small>(optional)</small></span> <input type="text" name="by" maxlength="40"></label>
-            <div class="wide row"><button id="submit">Send for approval</button></div>
+            <div class="wide row"><button id="submit">Put it on the hub</button></div>
           </form>
           <p class="said" id="sent" role="status"></p>
-          <p class="soft">Someone looks at every app before it shows up here. If you change the playlist later, the app comes off until the new version is approved.</p>
+          <p class="soft">Your app is up right away, and changes to its playlist show within a minute. Harmful apps get taken down.</p>
         </div></li>
       </ol>
     </section>
@@ -201,17 +200,11 @@
       if (!apps.length) $('shelf').append(el('li')), $('shelf').firstChild.append(el('p', 'The shelf is empty. Yours could be the first app on it.'));
     } catch (e) { $('shelf').replaceChildren(el('li')); $('shelf').firstChild.append(el('p', e.message)); }
   }
-  async function waiting() {
-    const n = await call('waiting').then((r) => r.waiting, () => 0);
-    $('waiting').textContent = `${n} ${n === 1 ? 'app is' : 'apps are'} waiting for approval.`;
-    $('waiting').hidden = !n;
-  }
   // Without an address these stay plain text.
   call('playlists').then((ids) => {
     for (const [name, id] of Object.entries(ids)) $(name).href = `https://open.spotify.com/playlist/${id}`;
   }, () => {});
   shelf();
-  waiting();
 
   let songs = null;
   $('html').oninput = () => { songs = null; $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
@@ -282,11 +275,11 @@
     $('submit').disabled = true;
     say('sent', 'Checking your playlist');
     try {
-      const { name, songs: n } = await call('submit', JSON.stringify(Object.fromEntries(new FormData(e.target))));
-      say('sent', `All ${count(n)} are there. ${name} is waiting for approval.`);
+      const { id, name, known } = await call('submit', JSON.stringify(Object.fromEntries(new FormData(e.target))));
+      say('sent', known ? `That playlist is already on the hub as ${name}, and now shows its newest version. ` : `${name} is on the hub. `);
+      $('sent').append(el('a', 'Open it', { href: `/app/${id}` }));
       e.target.reset();
       shelf();
-      waiting();
     } catch (err) { say('sent', err.message, true); } finally { $('submit').disabled = false; }
   };
 </script>
