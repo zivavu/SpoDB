@@ -71,7 +71,7 @@ test('bad input is refused before anything is written', async () => {
   const db = new SpoDB(list);
   for (const key of ['', 'ż'.repeat(101), 'a\nb', '\ud800']) await assert.rejects(db.put(key, 1), /[Kk]ey/);
   await assert.rejects(db.put('k', undefined), /undefined/);
-  await assert.rejects(db.put('k', 'x'.repeat(200_000)), /limit is 999/);
+  await assert.rejects(db.put('k', 'x'.repeat(1_000_000)), /limit is 5000/);
   assert.equal(list.rows.length, 0);
 });
 

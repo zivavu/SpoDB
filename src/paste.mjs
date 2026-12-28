@@ -37,10 +37,11 @@ export function autoPaste(id, { processName = 'Spotify', open = true } = {}) {
 export function pasteWriter({
   id, log, manual = false, clip = clipboard, paste = autoPaste, interval = 1500, autoTimeout = 12_000, manualTimeout = 90_000,
 }) {
-  const confirm = async (landed, timeout) => {
+  /** Every look reads the whole playlist, so a big paste is checked less often. */
+  const confirm = async (landed, timeout, songs) => {
     const end = Date.now() + timeout;
     do {
-      await wait(interval);
+      await wait(Math.max(interval, songs * 2));
       if (await landed()) return true;
     } while (Date.now() < end);
     return false;
@@ -50,12 +51,12 @@ export function pasteWriter({
     clip.write(rows.map((r) => (typeof r === 'string' ? r : toUri(r))).join('\n'));
     if (!manual) {
       const outcome = paste(id);
-      if (outcome === 'sent' && await confirm(landed, autoTimeout + rows.length * 10)) return true;
+      if (outcome === 'sent' && await confirm(landed, autoTimeout + rows.length * 10, rows.length)) return true;
       log(outcome === 'sent' ? 'The automatic paste has not shown up.' : `Could not paste automatically (${outcome}).`);
     }
     // Pasting again after a slow automatic paste is safe: repeats are ignored.
     log('The rows are on your clipboard. Close any open question in Spotify, click inside the playlist and press Ctrl+V.');
     log('If Spotify says some are already added, choose "Add new ones". Waiting...');
-    return confirm(landed, manualTimeout);
+    return confirm(landed, manualTimeout + rows.length * 10, rows.length);
   };
 }

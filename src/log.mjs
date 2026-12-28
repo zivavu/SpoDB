@@ -13,9 +13,10 @@ import { randomBytes } from 'node:crypto';
 import { crc32 } from 'node:zlib';
 
 export const FIELD_BYTES = 200;
-export const MAX_CHUNKS = 999;
+/** Half a full playlist, so a new version fits next to the old one. */
+export const MAX_CHUNKS = 5000;
 const MAX_SEQ = 2 ** 31 - 1;
-const META = /^spodb1 ([pd]) ([0-9a-f]{8}) (\d{1,3})\/(\d{1,3}) ([0-9a-f]{8})$/;
+const META = /^spodb1 ([pd]) ([0-9a-f]{8}) (\d{1,4})\/(\d{1,4}) ([0-9a-f]{8})$/;
 
 const checksum = (op, key, text) => crc32(JSON.stringify([op, key, text])).toString(16).padStart(8, '0');
 

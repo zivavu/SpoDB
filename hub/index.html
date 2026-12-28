@@ -289,7 +289,7 @@
 
   // A picture is made smaller here, so the original never leaves the computer. That also drops
   // what a camera adds to it, like where it was taken.
-  const MOST = 149_800; // bytes that fit in 999 songs
+  const MOST = 749_800; // bytes that fit in 5,000 songs
   let picture = null;
   const songsFor = (bytes) => Math.ceil((9 + Math.ceil(bytes / 3) * 4) / 200);
   const asUrl = (blob) => new Promise((done, fail) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = fail; r.readAsDataURL(blob); });

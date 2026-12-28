@@ -90,8 +90,8 @@ run('a picture goes in and comes out unchanged', async (w) => {
   assert.ok((await shown()).includes(`src="data:image/png;base64,${png.toString('base64')}"`));
 
   for (const bad of ['<svg/>', HTML, '']) assert.equal((await w.post('/api/picture', Buffer.from(bad))).status, 400);
-  const huge = Buffer.concat([webp, randomBytes(150_000)]);
-  assert.match((await (await w.post('/api/picture', huge)).json()).error, /That picture would take 1\d{3} songs/);
+  const huge = Buffer.concat([webp, randomBytes(800_000)]);
+  assert.match((await (await w.post('/api/picture', huge)).json()).error, /That picture would take 5\d{3} songs/);
 });
 
 run('a changed app shows its new version, and has to be checked again', async (w) => {
@@ -159,8 +159,8 @@ run('sending explains what is wrong', async (w) => {
 
 run('packing refuses what cannot fit, and other sites cannot use the forms', async (w) => {
   assert.equal((await w.post('/api/pack', 'just text')).status, 400);
-  const noise = Array.from({ length: 60_000 }, () => Math.random().toString(36).slice(2, 8)).join('');
-  assert.match((await (await w.post('/api/pack', `<p>${noise}`)).json()).error, /limit is 999/);
+  const noise = Array.from({ length: 250_000 }, () => Math.random().toString(36).slice(2, 8)).join('');
+  assert.match((await (await w.post('/api/pack', `<p>${noise}`)).json()).error, /limit is 5000/);
   for (const headers of [{ origin: 'https://evil.example' }, { origin: 'null' }]) {
     for (const path of ['pack', 'submit', 'preview']) assert.equal((await w.post(`/api/${path}`, HTML, headers)).status, 403);
   }
@@ -176,7 +176,7 @@ run('a website link brings back its page', async (w) => {
   assert.equal((await w.post('/api/grab', 'site.example', { origin: 'https://evil.example' })).status, 403);
   for (let i = 0; i < 18; i++) await w.post('/api/grab', 'x');
   assert.equal((await w.post('/api/grab', 'x')).status, 429);
-}, { grab: async (a) => ({ html: a === 'big' ? 'x'.repeat(2 ** 21 + 1) : `<p>${a}`, missing: [], url: 'x' }) });
+}, { grab: async (a) => ({ html: a === 'big' ? 'x'.repeat(5 * 2 ** 20 + 1) : `<p>${a}`, missing: [], url: 'x' }) });
 
 run('the reader is there even when Spotify is not', async (w) => {
   w.fail = new Error('down');

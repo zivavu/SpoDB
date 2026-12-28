@@ -9,7 +9,7 @@ import { isIPv6 } from 'node:net';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { brotliCompress } from 'node:zlib';
+import { brotliCompress, constants } from 'node:zlib';
 import { connect, loadEnv, openWith } from './connect.mjs';
 import { SpoDB } from './db.mjs';
 import { grabPage, problem } from './grab.mjs';
@@ -24,7 +24,7 @@ import { parseLocal, toUri } from './uri.mjs';
 const compress = promisify(brotliCompress);
 const PREFIX = 'app:';
 const PAGE = '/index.html';
-const MAX_HTML = 2 * 1024 * 1024;
+const MAX_HTML = 5 * 1024 * 1024;
 /** How many bytes of apps to keep in memory. */
 const MAX_KEPT = 100 * 1024 * 1024;
 /** One full app plus what is left of older versions. */
@@ -77,7 +77,7 @@ export function outside(html) {
 export async function packPage(html) {
   if (!/<[a-z!]/i.test(html)) throw problem(400, "That doesn't look like HTML. Paste the whole page, tags included.");
   const bytes = Buffer.from(html);
-  if (bytes.length > MAX_HTML) throw problem(400, 'That page is over 2 MB. Try making it smaller.');
+  if (bytes.length > MAX_HTML) throw problem(400, 'That page is over 5 MB. Try making it smaller.');
   return { ...(await packFile(PAGE, bytes, 'page')), blocked: outside(html).blocked };
 }
 
@@ -89,7 +89,9 @@ export async function packPicture(bytes) {
 }
 
 async function packFile(path, bytes, what) {
-  const value = { br: (await compress(bytes)).toString('base64') };
+  // The best level takes several seconds on a big page, and the next one is almost as good.
+  const params = { [constants.BROTLI_PARAM_QUALITY]: bytes.length > 1024 * 1024 ? 10 : 11 };
+  const value = { br: (await compress(bytes, { params })).toString('base64') };
   const needs = Math.ceil(JSON.stringify(value).length / FIELD_BYTES);
   if (needs > MAX_CHUNKS) throw problem(400, `That ${what} would take ${needs} songs, and the limit is ${MAX_CHUNKS}. Try making it smaller.`);
   const { rows } = encodeWrite({ key: `site:${path}`, value, seq: 1 });
@@ -250,7 +252,7 @@ async function bodyBytes(req, max) {
   let size = 0;
   for await (const part of req) {
     size += part.length;
-    if (size > max) throw problem(413, 'That is over 2 MB. Try making it smaller.', { close: true });
+    if (size > max) throw problem(413, 'That is over 5 MB. Try making it smaller.', { close: true });
     parts.push(part);
   }
   return Buffer.concat(parts);
