@@ -103,7 +103,7 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
 
 ### Put the hub online
 
-`fly.toml` and `Dockerfile` run the hub on [Fly.io](https://fly.io). You need an account with a card and the `fly` command (`winget install Fly-io.flyctl`). The setup here should cost about $4 a month, and the free plan covers the first $5.
+`fly.toml` and `Dockerfile` run the hub on [Fly.io](https://fly.io). You need an account with a card and the `flyctl` command (`winget install Fly-io.flyctl`, then open a new terminal). The setup here should cost about $4 a month, and the free plan covers the first $5.
 
 1. Pick a name for the hub. If it isn't `spodb-hub`, change it in `fly.toml` too. Then make a file called `.env` next to this README. For the key, use the output of `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 
@@ -116,10 +116,10 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
 2. Create the app, give it the key and start it:
 
     ```powershell
-    fly auth login
-    fly apps create spodb-hub
-    (Select-String "^HUB_KEY=" .env).Line | fly secrets import
-    fly deploy --ha=false
+    flyctl auth login
+    flyctl apps create spodb-hub
+    (Select-String "^HUB_KEY=" .env).Line | flyctl secrets import
+    flyctl deploy --ha=false
     ```
 
 3. Sign it in to Spotify from your computer:
