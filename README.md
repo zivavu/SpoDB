@@ -71,6 +71,34 @@ The site in `chiptune/` plays *In the Hall of the Mountain King* from the titles
 
 Each file in `chiptune/song/` is one row. Files like `lead-a.txt` hold 16 notes, where `F#4` is a note, `Bm4` and `DM4` are minor and major chords, `-` holds the last note and `.` is silence. Drums use `k`, `s`, `h` and `x`. Files like `part-1.txt` say which of the others to play, and how fast.
 
+## The hub
+
+The hub is a gallery of apps that each live in their author's own playlist. Try it without Spotify:
+
+```powershell
+node src/hub.mjs preview
+```
+
+To add an app, you paste its HTML and the hub turns it into songs. You copy those, paste them into a new public playlist and send the hub its link. Nobody but the person running the hub needs a Client ID. The app has to be a single page, up to 999 songs long, with everything inside it.
+
+To run the hub, make a playlist for the list of apps and serve it:
+
+```powershell
+node src/hub.mjs serve "https://open.spotify.com/playlist/..."
+```
+
+New apps wait in `hub-queue.jsonl` until you review them. For each one you get a link to try it, and approving it pastes a row or two into the hub's playlist:
+
+```powershell
+node src/hub.mjs review "https://open.spotify.com/playlist/..."
+```
+
+To take an app down, run `node src/hub.mjs remove` with the hub's playlist and the app's.
+
+Apps are other people's code, so they run in a sandbox. They can't reach the hub, each other or any other site, and they can't store anything in the browser. A page can still send its visitor to another address, so look at what you approve. You approve one exact version: if the author changes the playlist, the app is hidden until you review it again.
+
+Unlike a single site, the hub keeps what it reads from Spotify in memory for a minute, because all visits count against one Spotify account.
+
 ## Format
 
 | Field | Holds |
@@ -97,4 +125,4 @@ To undo it, run `restore backups/<file>`. It only adds back the rows that are mi
 - If two people write the same key at once, the later row wins.
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
-To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
+To run the tests: `node --test src/spodb.test.mjs src/compact.test.mjs src/site.test.mjs src/hub.test.mjs experiment/probe.test.mjs experiment/other-account.test.mjs`
