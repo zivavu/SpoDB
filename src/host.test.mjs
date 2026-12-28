@@ -101,6 +101,8 @@ test('the list of apps can live in a playlist of its own', async () => {
     assert.equal(await pickPlaylist(remote, 'apps', 'https://open.spotify.com/playlist/listplaylist?si=x'), 'listplaylist');
     await assert.rejects(pickPlaylist(remote, 'apps', 'https://open.spotify.com/playlist/someapp12345'), /list of apps in \S+listplaylist, not/);
 
+    assert.deepEqual(await (await fetch(`${w.base}/api/playlists`)).json(), { front: 'hubplaylist', list: 'listplaylist' });
+
     // Both a restart and a new sign-in keep it.
     w.close();
     w = await host();

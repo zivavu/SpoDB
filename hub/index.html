@@ -18,7 +18,7 @@
   header { color: var(--card); display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 1.5rem 3rem; }
   h1, h2, .tape b { font-weight: 700; font-stretch: 75%; }
   h1 { font-size: clamp(3rem, 9vw, 6.5rem); line-height: 0.96; letter-spacing: -0.02em; max-width: 10ch; }
-  header p { grid-column: 1; max-width: 46ch; font-size: 1.25rem; line-height: 1.4; }
+  header p { grid-column: 1; max-width: 54ch; font-size: 1.25rem; line-height: 1.4; }
   header a { color: inherit; }
   .jump { background: var(--mustard); color: var(--ink); padding: 0.7rem 1.4rem; font-weight: 700; text-decoration: none; border-radius: 3px; }
   .jump:hover { background: var(--card); }
@@ -81,7 +81,7 @@
 <div class="wrap">
   <header>
     <h1>Apps made of songs</h1>
-    <p>Every app here is stored in somebody's Spotify playlist, as songs that don't exist. So is this page.</p>
+    <p>Every app here is stored in somebody's Spotify playlist, as songs that don't exist. So are <a id="front">this page</a> and <a id="list">the list of apps</a>.</p>
     <a class="jump" href="#add">Add your app</a>
   </header>
   <main>
@@ -194,6 +194,10 @@
     $('waiting').textContent = `${n} ${n === 1 ? 'app is' : 'apps are'} waiting for approval.`;
     $('waiting').hidden = !n;
   }
+  // Without an address these stay plain text.
+  call('playlists').then((ids) => {
+    for (const [name, id] of Object.entries(ids)) $(name).href = `https://open.spotify.com/playlist/${id}`;
+  }, () => {});
   shelf();
   waiting();
 

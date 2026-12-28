@@ -11,6 +11,8 @@ import { fetchPlaylist } from './spotify.mjs';
 import { parseLocal } from './uri.mjs';
 
 const HTML = '<!DOCTYPE html><title>Żółw 🐢</title><script>1 < 2</script>';
+/** Tell apart the front page from the playlist and the hub's own copy. */
+const STORED = 'So are <a id="front">this page</a>', OWN = 'So is<span id="front"></span> <a id="list">the list of apps</a>.';
 const LINK = (id) => `https://open.spotify.com/playlist/${id}?si=abc`;
 
 /** A hub over in-memory playlists. `paste` puts packed songs in one. */
@@ -133,14 +135,14 @@ run('the reader is there even when Spotify is not', async (w) => {
 run('the front page comes from the playlist, or from the hub when that fails', async (w) => {
   const front = async () => (await w.get('/')).text();
   const own = await front();
-  assert.ok(own.includes('So is this list.') && !own.includes('So is this page.'));
+  assert.ok(own.includes(OWN) && !own.includes(STORED));
 
   await approve(w.hub, { id: 'one', version: 'x', songs: 1, name: 'A', by: '' });
   assert.equal(await publishFront(w.hub), true);
   assert.equal(await publishFront(w.hub), false);
   w.time += 61_000;
   const reply = await w.get('/'), html = await reply.text();
-  assert.ok(html.includes('So is this page.'));
+  assert.ok(html.includes(STORED));
   const nonce = reply.headers.get('content-security-policy').match(/'nonce-([^']+)'/)[1];
   assert.ok(html.includes(`<script nonce="${nonce}">`) && !html.includes('<script>'));
   assert.equal((await (await w.get('/api/apps')).json()).length, 1, 'the apps are still listed');
@@ -149,19 +151,19 @@ run('the front page comes from the playlist, or from the hub when that fails', a
   for (const trouble of [async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
     w.openHub = trouble;
     w.time += 61_000;
-    assert.ok((await front()).includes('So is this page.'));
+    assert.ok((await front()).includes(STORED));
   }
 }, { patience: 50 });
 
 run('a hub that never reached Spotify still opens', async (w) => {
   w.openHub = () => new Promise(() => {});
-  assert.ok((await (await w.get('/')).text()).includes('So is this list.'));
+  assert.ok((await (await w.get('/')).text()).includes(OWN));
 }, { patience: 50 });
 
 run('a damaged front page does not hide the apps', async (w) => {
   await approve(w.hub, { id: 'one', version: 'x', songs: 1, name: 'A', by: '' });
   await w.hub.put('site:/index.html', { br: 'AAAA' });
-  assert.ok((await (await w.get('/')).text()).includes('So is this list.'));
+  assert.ok((await (await w.get('/')).text()).includes(OWN));
   assert.equal((await (await w.get('/api/apps')).json()).length, 1);
 });
 

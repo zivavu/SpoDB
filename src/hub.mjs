@@ -212,6 +212,7 @@ export async function body(req, max) {
  *   openHub()        -> the database with the front page
  *   openList()       -> the one with the list of apps, if that is another
  *   openApp(id, max) -> the database in any playlist
+ *   playlists()      -> { front, list }: the ids of those two, for links
  *   queue            -> { send(app), waiting() }
  *   grab(address)    -> a public web page as one file; see grab.mjs
  *   onPack(html)     -> called with every page that was packed
@@ -219,7 +220,7 @@ export async function body(req, max) {
  *   patience         -> how many ms the front page waits for Spotify
  * The handler's refresh() reads both again.
  */
-export function createHub({ openHub, openList = openHub, openApp, queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, patience = 3000, keep, log = () => {}, now = Date.now }) {
+export function createHub({ openHub, openList = openHub, openApp, playlists = () => ({}), queue, grab = (a) => grabPage(a, { scriptSites: SCRIPT_SITES }), onPack, addressOf = (req) => req.socket.remoteAddress, patience = 3000, keep, log = () => {}, now = Date.now }) {
   let front;
   const readFront = remember(async () => { front = storedFront(await openHub()); }, { now, keep });
   const list = remember(async () => listApps(await openList()), { now, keep });
@@ -229,7 +230,7 @@ export function createHub({ openHub, openList = openHub, openApp, queue, grab = 
     let timer;
     await Promise.race([readFront('').catch(() => {}), new Promise((r) => { timer = setTimeout(r, patience); })]);
     clearTimeout(timer);
-    return front ?? page('index').replace('So is this page.', 'So is this list.');
+    return front ?? page('index').replace('So are <a id="front">this page</a> and', 'So is<span id="front"></span>');
   };
   const app = remember((id) => readApp(id, openApp), { now, keep });
   const sent = new Map(), grabbed = new Map();
@@ -295,6 +296,7 @@ export function createHub({ openHub, openList = openHub, openApp, queue, grab = 
       // The reader brings its own rules, which the pages it opens have to share.
       if (get && pathname === '/reader') return send(200, 'text/html', reader(), { 'Content-Security-Policy': "frame-ancestors 'none'" });
       if (get && pathname === '/api/apps') return json((await apps()).map(({ version, ...rest }) => rest));
+      if (get && pathname === '/api/playlists') return json(playlists());
       // Only how many: nobody has looked at their names yet.
       if (get && pathname === '/api/waiting') return json({ waiting: queue.waiting().length });
       if (get && route === 'app' && more === undefined) {
@@ -470,9 +472,9 @@ async function main(argv) {
     log('Preview only: nothing touches Spotify, and an app you send is approved at once.');
     await listen(hub, port, log);
   } else if (command === 'serve' && args[0]) {
-    const { open, openOther } = await connect(args[0], { readOnly: true, log });
+    const { id, open, openOther } = await connect(args[0], { readOnly: true, log });
     const list = args[1] && playlistId(args[1]);
-    await listen(createHub({ openHub: open, openList: list ? () => openOther(list) : open, openApp: openOther, queue, log }), port, log);
+    await listen(createHub({ openHub: open, openList: list ? () => openOther(list) : open, openApp: openOther, playlists: () => ({ front: id, list: list || id }), queue, log }), port, log);
   } else if (command === 'front' && (server || args[0])) {
     const { db } = await connect(await pickPlaylist(server, 'hub', args[0]), { manual, log });
     const changed = await publishFront(db);

@@ -52,6 +52,7 @@ export function createHost({ key, folder, addressOf, renew, open = openWith, log
   const listOf = (saved) => saved?.apps ?? saved?.playlist;
   const hub = createHub({
     openHub: () => ready().read(ready().saved.playlist), openList: () => ready().read(listOf(ready().saved)), openApp: (id, max) => ready().read(id, max),
+    playlists: () => ({ front: ready().saved.playlist, list: listOf(ready().saved) }),
     queue, addressOf, keep: KEEP_MS, log, now, ...options,
   });
 
