@@ -223,3 +223,9 @@ To undo it, run `restore backups/<file>` in the shell. It only adds back the row
 - Nothing is encrypted. Anyone who can open the playlist can read your data.
 
 To run the tests: `node --test`
+
+## License
+
+SpoDB is under the [MIT license](LICENSE). The Archivo font in `openmosh-lite/` is under the SIL Open Font License.
+
+SpoDB isn't affiliated with Spotify.
