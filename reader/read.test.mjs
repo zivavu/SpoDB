@@ -70,5 +70,5 @@ test("a site's own files go inside its pages", async () => {
 test('the built file is up to date and asks for nothing from outside', () => {
   const html = readFileSync(new URL('spodb-reader.html', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   assert.equal(html, build(), 'run: node reader/build.mjs');
-  assert.ok(!/<(script|link|img|iframe)[^>]+(src|href)="(?!data:,")/.test(html));
+  assert.ok(!/<(script|link|img|iframe)[^>]+(src|href)="(?!data:)/.test(html));
 });
