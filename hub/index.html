@@ -32,7 +32,7 @@
   .tape b small { font: inherit; font-size: 1.125rem; font-weight: 400; font-stretch: 100%; color: var(--soft); margin-left: 0.4rem; }
   .tape span { color: var(--soft); font-variant-numeric: tabular-nums; }
   #shelf p, .more, .more a { color: var(--card); }
-  .more { margin-bottom: 4rem; }
+  .more:last-of-type { margin: 0.4rem 0 4rem; }
 
   .add { background: var(--card); border-radius: 3px; padding: clamp(1.5rem, 5vw, 3.5rem); }
   h2 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1; margin-bottom: 2rem; }
@@ -85,6 +85,7 @@
   </header>
   <main>
     <ul id="shelf" aria-label="Apps"><li><p>Loading the apps</p></li></ul>
+    <p class="more" id="waiting" hidden></p>
     <p class="more">Have a playlist that isn't here? <a href="/reader">Open it in the reader</a>. It needs only the songs you copy from Spotify.</p>
     <section class="add" id="add">
       <h2>Add your app</h2>
@@ -177,7 +178,13 @@
       if (!apps.length) $('shelf').append(el('li')), $('shelf').firstChild.append(el('p', 'The shelf is empty. Yours could be the first app on it.'));
     } catch (e) { $('shelf').replaceChildren(el('li')); $('shelf').firstChild.append(el('p', e.message)); }
   }
+  async function waiting() {
+    const n = await call('waiting').then((r) => r.waiting, () => 0);
+    $('waiting').textContent = `${n} ${n === 1 ? 'app is' : 'apps are'} waiting for approval.`;
+    $('waiting').hidden = !n;
+  }
   shelf();
+  waiting();
 
   let songs = null;
   $('html').oninput = () => { songs = null; $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
@@ -252,6 +259,7 @@
       say('sent', `All ${count(n)} are there. ${name} is waiting for approval.`);
       e.target.reset();
       shelf();
+      waiting();
     } catch (err) { say('sent', err.message, true); } finally { $('submit').disabled = false; }
   };
 </script>

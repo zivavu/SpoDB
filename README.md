@@ -89,7 +89,13 @@ To run the hub, make a playlist for the list of apps and serve it:
 node src/hub.mjs serve "https://open.spotify.com/playlist/..."
 ```
 
-New apps wait in `hub-queue.jsonl` until you review them. For each one you get a link to try it, and approving it pastes a row or two into the hub's playlist:
+New apps wait in `hub-queue.jsonl` until you review them. The front page says how many there are, and this lists them:
+
+```powershell
+node src/hub.mjs waiting
+```
+
+The names aren't on the page, because anyone can send anything. To go through the apps, run `review`. For each one you get a link to try it, and approving it pastes a row or two into the hub's playlist:
 
 ```powershell
 node src/hub.mjs review "https://open.spotify.com/playlist/..."
@@ -128,7 +134,7 @@ Unlike a single site, the hub keeps what it reads from Spotify in memory for a m
     node src/hub.mjs login "https://open.spotify.com/playlist/..."
     ```
 
-While `HUB_SERVER` is in `.env`, `review` and `remove` work with the hub on the server. You still run them on your computer, because only the Spotify desktop app can paste songs.
+While `HUB_SERVER` is in `.env`, `waiting`, `review` and `remove` work with the hub on the server. You still run them on your computer, because only the Spotify desktop app can paste songs.
 
 The server keeps the queue and a Spotify sign-in on its disk. The sign-in can read your playlists, private ones included, but can't change anything. Spotify ends it after 180 days, and `review` reminds you to run `login` again when less than 30 are left. Anyone with `HUB_KEY` can see and settle the queue, so keep it to yourself. On a server, the hub keeps what it reads for five minutes instead of one.
 

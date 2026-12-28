@@ -233,7 +233,7 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
     const waiting = queue.waiting();
     if (!waiting.some((w) => w.id === id && w.version === version)) {
       if (waiting.length >= MAX_WAITING) throw problem(503, 'Too many apps are waiting for approval. Try again another day.');
-      await queue.send({ id, name, by, version, songs });
+      await queue.send({ id, name, by, version, songs, at: now() });
       log(`New app to review: ${name} (https://open.spotify.com/playlist/${id})`);
     }
     return { name, songs };
@@ -274,6 +274,8 @@ export function createHub({ openHub, openApp, queue, grab = (a) => grabPage(a, {
       // The reader brings its own rules, which the pages it opens have to share.
       if (get && pathname === '/reader') return send(200, 'text/html', reader(), { 'Content-Security-Policy': "frame-ancestors 'none'" });
       if (get && pathname === '/api/apps') return json((await apps()).map(({ version, ...rest }) => rest));
+      // Only how many: nobody has looked at their names yet.
+      if (get && pathname === '/api/waiting') return json({ waiting: queue.waiting().length });
       if (get && route === 'app' && more === undefined) {
         const { name, by, songs } = await approved(id);
         return show(200, 'app', { id, name, by: by && `by ${by}`, songs });
@@ -338,10 +340,11 @@ export function listen(handler, port, log) {
 const USAGE = `Usage:
   node src/hub.mjs preview                          try the hub without Spotify
   node src/hub.mjs serve <hub playlist>             run the hub
+  node src/hub.mjs waiting                          list the apps that wait for review
   node src/hub.mjs review <hub playlist>            approve or reject apps people sent (--manual to paste yourself)
   node src/hub.mjs remove <hub playlist> <playlist> take an app off the hub
   node src/hub.mjs login <hub playlist>             sign a hub on a server in to Spotify
-With HUB_SERVER and HUB_KEY set, here or in .env, review and remove work with the hub on that server.`;
+With HUB_SERVER and HUB_KEY set, here or in .env, waiting, review and remove work with the hub on that server.`;
 
 /** Everything in memory. Whatever you packed last is in every playlist you link to, and is approved at once. */
 export async function previewHub(log = () => {}) {
@@ -361,6 +364,17 @@ export async function previewHub(log = () => {}) {
     onPack: async (html) => { await publish(last = new SpoDB(memoryStore()), [[PAGE, Buffer.from(html)]]); },
     queue: { waiting: () => [], send: (app) => approve(hub, app) },
   });
+}
+
+/** The waiting apps as text, oldest first. */
+export function listWaiting(waiting) {
+  if (!waiting.length) return 'Nothing is waiting for review.';
+  const apps = waiting.map(({ id, name, by, songs, at }) => [
+    `${name}${by && ` by ${by}`}, ${songs} ${songs === 1 ? 'song' : 'songs'}`,
+    ...(at ? [`  sent      ${new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}`] : []),
+    `  playlist  https://open.spotify.com/playlist/${id}`,
+  ].join('\n'));
+  return [`${waiting.length} ${waiting.length === 1 ? 'app is' : 'apps are'} waiting for review.`, ...apps].join('\n\n');
 }
 
 /** Goes through the waiting apps. `ask` puts a question to the reviewer. */
@@ -407,6 +421,8 @@ async function main(argv) {
   } else if (command === 'serve' && target) {
     const { open, openOther } = await connect(target, { readOnly: true, log });
     await listen(createHub({ openHub: open, openApp: openOther, queue, log }), port, log);
+  } else if (command === 'waiting') {
+    log(listWaiting(await (remote()?.queue ?? queue).waiting()));
   } else if (command === 'review' && target) {
     const server = remote(), from = server ? server.queue : queue;
     if (server) {

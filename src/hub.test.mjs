@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SpoDB } from './db.mjs';
-import { approve, createHub, fileQueue, listApps, outside, packPage, readApp, remember, review } from './hub.mjs';
+import { approve, createHub, fileQueue, listApps, listWaiting, outside, packPage, readApp, remember, review } from './hub.mjs';
 import { memoryStore } from './site.mjs';
 import { fetchPlaylist } from './spotify.mjs';
 import { parseLocal } from './uri.mjs';
@@ -53,6 +53,18 @@ run('a page goes from HTML to songs to an approved app', async (w) => {
   const shown = await (await w.get('/app/one')).text();
   assert.ok(shown.includes('My &#60;app&#62;') && !shown.includes('<app>'));
   assert.equal((await w.post('/api/submit', { link: LINK('one'), name: 'Again' })).status, 409);
+});
+
+run('waiting apps are counted for everyone but named only for the owner', async (w) => {
+  const count = async () => (await (await w.get('/api/waiting')).text());
+  assert.equal(await count(), '{"waiting":0}');
+  assert.equal(listWaiting(w.sent), 'Nothing is waiting for review.');
+  w.time = Date.UTC(2026, 0, 2, 12);
+  w.paste('one', (await packPage(HTML)).text);
+  await w.post('/api/submit', { link: LINK('one'), name: 'Rude name', by: 'Ala' });
+  assert.equal(await count(), '{"waiting":1}');
+  const list = listWaiting([...w.sent, { id: 'old', name: 'B', by: '', songs: 1 }]);
+  assert.match(list, /^2 apps are waiting for review\.\n\nRude name by Ala, \d+ songs?\n  sent      2 Jan 2026.*\n  playlist  https:\/\/open\.spotify\.com\/playlist\/one\n\nB, 1 song\n  playlist /);
 });
 
 run('an app that changed after approval is not shown', async (w) => {
