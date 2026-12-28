@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Interactive SpoDB shell. See README.md.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { connect } from './connect.mjs';
+import { saveBackup } from './tidy.mjs';
 
 const HELP = `  put <key> <value>   store JSON, or plain text if it is not valid JSON
   get <key>           read a value
@@ -62,15 +62,6 @@ export async function execute(db, line, log, { backup } = {}) {
     case 'exit': case 'quit': return false;
     default: log(HELP); return true;
   }
-}
-
-/** One URI per line, so pasting the file into a playlist restores it. */
-function saveBackup(id, uris) {
-  const dir = fileURLToPath(new URL('../backups', import.meta.url));
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`);
-  writeFileSync(file, uris.filter(Boolean).join('\n'));
-  console.log(`Backup: ${file}`);
 }
 
 async function main(args) {

@@ -3,7 +3,9 @@ import test from 'node:test';
 import { SpoDB } from './db.mjs';
 import { encodeWrite, replay } from './log.mjs';
 import { execute } from './shell.mjs';
+import { publish } from './site.mjs';
 import { fetchVersion, removePositions } from './spotify.mjs';
+import { removeOld } from './tidy.mjs';
 import { parseLocal, toUri } from './uri.mjs';
 
 const SONG = 'spotify:track:1';
@@ -118,6 +120,35 @@ test('the shell removes nothing without "yes"', async () => {
   assert.equal(p.requests.length, 0);
   await execute(db, 'compact yes', (s) => out.push(s), quick());
   assert.equal(out.at(-1), 'Removed 1 row(s)');
+});
+
+test('an update takes its old copy out, and leaves everything else', async () => {
+  const p = playlist(), db = new SpoDB(p), out = [], saved = [];
+  const update = (html) => publish(db, [['/index.html', Buffer.from(html)]]);
+  const tidy = (list = saved) => removeOld(db, { id: 'x', log: (s) => out.push(s), ...quick(list) });
+  await db.put('app:one', { name: 'One' });
+  p.uris.unshift(SONG);
+  await update('<p>old');
+  await tidy();
+  assert.deepEqual([out, p.requests], [[], []], 'nothing to do the first time');
+
+  const before = p.uris.length;
+  await update('<p>new');
+  await tidy();
+  assert.equal(p.uris.length, before);
+  assert.equal(p.uris[0], SONG);
+  assert.deepEqual(db.scan().map(([key]) => key), ['app:one', 'site:/index.html']);
+  assert.equal(db.stats().deadRows, 0);
+  assert.equal(saved[0].length, before + 1, 'the backup has both copies');
+  assert.equal(out.at(-1), 'Removed 1 old song.');
+});
+
+test('trouble while removing old copies does not undo or fail the update', async () => {
+  const p = playlist({ onRemove: () => { throw new Error('Spotify API 500'); } }), db = new SpoDB(p), out = [];
+  await db.put('k', 1); await db.put('k', 2);
+  await removeOld(db, { id: 'x', log: (s) => out.push(s), ...quick() });
+  assert.match(out.at(-1), /new version is in the playlist.*Spotify API 500/);
+  assert.equal(db.get('k'), 2);
 });
 
 test('restore adds only what is missing, whatever way spaces are written', async () => {

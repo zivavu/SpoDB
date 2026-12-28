@@ -10,6 +10,7 @@ import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import { connect } from './connect.mjs';
 import { SpoDB } from './db.mjs';
 import { FIELD_BYTES } from './log.mjs';
+import { removeOld } from './tidy.mjs';
 import { toUri, parseLocal } from './uri.mjs';
 
 const PREFIX = 'site:';
@@ -215,12 +216,13 @@ async function main(argv) {
     await listen(async () => ({ site: loadSite(db), songs: db.stats().rows }), log);
   } else if (command === 'publish' && args[0]) {
     const files = readFolder(args[1] ?? 'site');
-    const { db } = await connect(args[0], { manual: argv.includes('--manual'), log });
+    const { id, db } = await connect(args[0], { manual: argv.includes('--manual'), log });
     const { updated, removed, rows } = await publish(db, files);
     if (!updated.length && !removed.length) log('Already up to date');
     for (const p of updated) log(`  stored  ${p}`);
     for (const p of removed) log(`  removed ${p}`);
     if (updated.length) log(`Published ${updated.length} file(s) in ${rows} rows`);
+    await removeOld(db, { id, log });
   } else if (command === 'serve' && args[0]) {
     const { id, db, open } = await connect(args[0], { readOnly: true, log });
     if (!loadSite(db).size) throw new Error('This playlist holds no website yet. Publish one first.');

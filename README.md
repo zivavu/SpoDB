@@ -39,7 +39,7 @@ You can keep a website in the playlist too. There's a starter one in `site/`, an
 node src/site.mjs preview
 ```
 
-Next, put it in the playlist. This pastes into Spotify like any other write, and skips files that haven't changed:
+Next, put it in the playlist. This pastes into Spotify like any other write, and skips files that haven't changed. Once the new files are in, it takes the old copies out of the playlist (see [Compaction](#compaction)):
 
 ```powershell
 node src/site.mjs publish "https://open.spotify.com/playlist/..."
@@ -68,7 +68,7 @@ node src/site.mjs preview openmosh-lite/site
 node src/site.mjs publish "https://open.spotify.com/playlist/..." openmosh-lite/site
 ```
 
-Publishing replaces whatever site was in the playlist. The old site's rows stay behind and slow down every visit, so run `compact yes` in the shell afterwards.
+Publishing replaces whatever site was in the playlist.
 
 The effects are taken straight from OpenMosh's source. To rebuild the page after a change, you need Bun and a checkout of OpenMosh next to this repo (or `OPENMOSH` set to its folder). Then run `bun openmosh-lite/build.ts`.
 
@@ -207,11 +207,13 @@ The playlist is an append-only log, and the row with the highest sequence number
 
 ## Compaction
 
-Overwritten and deleted rows stay in the playlist until you run `compact yes`. That permanently removes the rows SpoDB wrote and no longer needs, and nothing else. Plain `compact` only tells you how many there are.
+In the shell, overwritten and deleted rows stay in the playlist until you run `compact yes`. That permanently removes the rows SpoDB wrote and no longer needs, and nothing else. Plain `compact` only tells you how many there are.
 
-Spotify only lets you remove local files by their position, which makes it easy to delete the wrong thing. So `compact yes` saves the playlist to `backups/`, tries removing a single row, and reads the playlist again after every request. If something doesn't look right, it stops. Don't edit the playlist while it's running.
+`site.mjs publish` and the hub's `front`, `review` and `remove` do the same by themselves after every update. If something goes wrong at that point, the update still counts, and the next one tries again.
 
-To undo it, run `restore backups/<file>`. It only adds back the rows that are missing, because Spotify stops and asks when you paste something the playlist already has. If you do see that question, choose "Add new ones". An item that appears several times in the backup comes back once. If you deleted a key after making the backup and then compacted, restoring brings its old value back.
+Spotify only lets you remove local files by their position, which makes it easy to delete the wrong thing. So SpoDB first saves the playlist to `backups/`, tries removing a single row, and reads the playlist again after every request. If something doesn't look right, it stops. Don't edit the playlist while it's running.
+
+To undo it, run `restore backups/<file>` in the shell. It only adds back the rows that are missing, because Spotify stops and asks when you paste something the playlist already has. If you do see that question, choose "Add new ones". An item that appears several times in the backup comes back once. If you deleted a key after making the backup and then compacted, restoring brings its old value back.
 
 ## Limits
 

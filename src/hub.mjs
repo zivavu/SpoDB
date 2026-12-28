@@ -17,6 +17,7 @@ import { FIELD_BYTES, MAX_CHUNKS, encodeWrite } from './log.mjs';
 import { remoteHub } from './remote.mjs';
 import { fillIn, loadSite, memoryStore, publish, readFolder } from './site.mjs';
 import { authorize, playlistId, session } from './spotify.mjs';
+import { removeOld } from './tidy.mjs';
 import { toUri } from './uri.mjs';
 
 const compress = promisify(brotliCompress);
@@ -476,10 +477,11 @@ async function main(argv) {
     const list = args[1] && playlistId(args[1]);
     await listen(createHub({ openHub: open, openList: list ? () => openOther(list) : open, openApp: openOther, playlists: () => ({ front: id, list: list || id }), queue, log }), port, log);
   } else if (command === 'front' && (server || args[0])) {
-    const { db } = await connect(await pickPlaylist(server, 'hub', args[0]), { manual, log });
+    const { id, db } = await connect(await pickPlaylist(server, 'hub', args[0]), { manual, log });
     const changed = await publishFront(db);
     await server?.refresh();
     log(changed ? `The front page is in the playlist, as ${db.rows(`site:${PAGE}`).length} songs.` : 'Already up to date.');
+    await removeOld(db, { id, log });
   } else if (command === 'waiting') {
     log(listWaiting(await queue.waiting(), server ? '' : '"<playlist with the list>" '));
   } else if (command === 'review' && (server || args[0])) {
@@ -497,12 +499,14 @@ async function main(argv) {
     const connection = await connect(target, { manual, log });
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
     try { await review({ ...connection, queue: { ...queue, waiting: () => waiting }, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
+    await removeOld(connection.db, { id: connection.id, log });
   } else if (command === 'remove' && args[server ? 0 : 1]) {
     const app = PREFIX + playlistId(args.at(-1));
-    const { db } = await connect(await pickPlaylist(server, 'apps', args[1] && args[0]), { manual, log });
+    const { id, db } = await connect(await pickPlaylist(server, 'apps', args[1] && args[0]), { manual, log });
     const removed = await db.delete(app);
     if (removed) await server?.refresh();
-    log(removed ? 'Removed.' : 'That app is not on the hub.');
+    log(removed ? 'The app is off the hub.' : 'That app is not on the hub.');
+    await removeOld(db, { id, log });
   } else if (command === 'login' && args[0]) {
     const clientId = process.env.SPOTIFY_CLIENT_ID, playlist = playlistId(args[0]);
     if (!server) throw new Error('Set HUB_SERVER to the address of your hub first (see README.md).');
