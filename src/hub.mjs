@@ -274,6 +274,7 @@ export function createHub({ openHub, openList = openHub, openApp, playlists = ()
     const json = (value) => send(200, 'application/json', JSON.stringify(value));
     const showApp = (content, headers) => send(200, 'text/html', content, { 'Content-Security-Policy': APP_POLICY, ...headers });
     const show = (status, source, fields = {}) => {
+      fields = { origin: `https://${req.headers.host}`, ...fields };
       const nonce = randomBytes(16).toString('base64');
       const html = source.replace(/\{\{(\w+)\}\}/g, (_, key) => escape(fields[key] ?? '')).replaceAll('<script>', `<script nonce="${nonce}">`);
       send(status, 'text/html', html, {
@@ -294,6 +295,12 @@ export function createHub({ openHub, openList = openHub, openApp, playlists = ()
     const get = req.method === 'GET' || req.method === 'HEAD';
     try {
       if (get && pathname === '/') return show(200, await frontPage());
+      // The picture in link previews.
+      if (get && pathname === '/card.png') {
+        const picture = readFileSync(new URL('../hub/card.png', import.meta.url));
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': picture.length, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+        return void res.end(req.method === 'HEAD' ? undefined : picture);
+      }
       // The reader brings its own rules, which the pages it opens have to share.
       if (get && pathname === '/reader') return send(200, 'text/html', reader(), { 'Content-Security-Policy': "frame-ancestors 'none'" });
       if (get && pathname === '/api/apps') return json((await apps()).map(({ version, ...rest }) => rest));

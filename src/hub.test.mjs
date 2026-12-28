@@ -132,6 +132,21 @@ run('the reader is there even when Spotify is not', async (w) => {
   assert.equal(reply.headers.get('content-security-policy'), "frame-ancestors 'none'");
 });
 
+run('links to the hub and its apps have a preview with a picture', async (w) => {
+  const packed = await (await w.post('/api/pack', HTML)).json();
+  w.paste('one', packed.text);
+  await approve(w.hub, { ...(await readApp('one', w.open)), name: '"><b>A', by: '' });
+  for (const [path, title] of [['/', 'SpoDB Hub: apps made of songs'], ['/app/one', '&#34;&#62;&#60;b&#62;A']]) {
+    const html = await (await w.get(path)).text();
+    assert.ok(html.includes(`<meta property="og:title" content="${title}">`), path);
+    assert.match(html, /<meta property="og:image" content="https:\/\/127\.0\.0\.1:\d+\/card\.png">/);
+    assert.ok(!html.includes('{{'), path);
+  }
+  const picture = await w.get('/card.png');
+  assert.deepEqual([picture.status, picture.headers.get('content-type')], [200, 'image/png']);
+  assert.equal(Buffer.from(await picture.arrayBuffer()).subarray(1, 4).toString(), 'PNG');
+});
+
 run('the front page comes from the playlist, or from the hub when that fails', async (w) => {
   const front = async () => (await w.get('/')).text();
   const own = await front();
