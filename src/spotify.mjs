@@ -28,24 +28,39 @@ export async function request(token, url, fetchImpl = fetch, options = {}) {
   return res.json();
 }
 
+/** How many pages of one playlist to ask for at a time. */
+const AT_ONCE = 8;
+
 /**
  * The whole playlist. `uris` has one entry per item, so its indexes are playlist
  * positions; `rows` has only the local files, each with its position. Gives up on
  * playlists with more than `max` items.
  */
 export async function fetchPlaylist(token, id, fetchImpl = fetch, max = Infinity) {
+  const address = `${API}/v1/playlists/${id}/items`;
+  const pages = [await request(token, `${address}?limit=100`, fetchImpl)];
+  const { total, items } = pages[0];
+  if (total > max) throw Object.assign(new Error(`The playlist has ${total} items; the limit is ${max}`), { tooLong: true });
+  // The first page tells how many more there are, so they don't have to wait for each other.
+  if (pages[0].next && items.length && total > items.length) {
+    const count = Math.ceil(total / items.length);
+    let next = 1, failed = false;
+    await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+      while (next < count && !failed) {
+        const n = next++;
+        try { pages[n] = await request(token, `${address}?limit=${items.length}&offset=${n * items.length}`, fetchImpl); } catch (e) { failed = true; throw e; }
+      }
+    }));
+  }
+  // Songs that were added in the meantime.
+  for (let url = pages.at(-1).next; url; url = pages.at(-1).next) pages.push(await request(token, url, fetchImpl));
+
   const uris = [], rows = [];
-  let url = `${API}/v1/playlists/${id}/items?limit=100`;
-  while (url) {
-    const page = await request(token, url, fetchImpl);
-    if (page.total > max) throw Object.assign(new Error(`The playlist has ${page.total} items; the limit is ${max}`), { tooLong: true });
-    for (const entry of page.items) {
-      const item = entry.item ?? entry.track;
-      const position = uris.push(item?.uri ?? null) - 1;
-      const row = item?.uri && parseLocal(item.uri);
-      if (row) rows.push({ ...row, apiName: item.name, position });
-    }
-    url = page.next;
+  for (const entry of pages.flatMap((page) => page.items)) {
+    const item = entry.item ?? entry.track;
+    const position = uris.push(item?.uri ?? null) - 1;
+    const row = item?.uri && parseLocal(item.uri);
+    if (row) rows.push({ ...row, apiName: item.name, position });
   }
   return { uris, rows };
 }

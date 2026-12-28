@@ -29,6 +29,30 @@ test('reading a playlist follows its pages, skips null items and keeps the token
   await assert.rejects(fetchPlaylistRows('t', 'pl', evil), /Unexpected next-page host/);
 });
 
+test('a long playlist is read a few pages at a time, in order', async () => {
+  let size = 1234, busy = 0, most = 0;
+  const api = async (url) => {
+    const q = new URL(url).searchParams, limit = Number(q.get('limit')), offset = Number(q.get('offset') ?? 0);
+    most = Math.max(most, ++busy);
+    await new Promise((r) => setTimeout(r, Math.random() * 8));
+    busy--;
+    const total = size;
+    // Someone adds songs while the last page is being read.
+    if (offset === 1200) size = 1450;
+    const items = Array.from({ length: Math.max(0, Math.min(limit, size - offset)) }, (_, i) => ({ item: { uri: toUri({ ...ROW, duration: offset + i }), name: 'x' } }));
+    return { ok: true, json: async () => ({ total, items, next: offset + limit < size ? `https://api.spotify.com/v1/x?limit=${limit}&offset=${offset + limit}` : null }) };
+  };
+  const rows = await fetchPlaylistRows('t', 'pl', api);
+  assert.deepEqual(rows.map((r) => r.duration), Array.from({ length: 1450 }, (_, i) => i));
+  assert.ok(most > 1 && most <= 8, `${most} at once`);
+
+  let asked = 0;
+  const failing = async (url) => (++asked > 3 ? { ok: false, status: 429, headers: new Headers({ 'retry-after': '7' }), text: async () => '' } : api(url));
+  await assert.rejects(fetchPlaylistRows('t', 'pl', failing), (e) => e.retryAfter === 7);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(asked <= 11, 'stops asking after a refusal');
+});
+
 test('a playlist can be given as a link, a URI or an id', () => {
   const id = '37i9dQZF1DXcBWIGoYBM5M';
   for (const s of [id, `spotify:playlist:${id}`, `https://open.spotify.com/playlist/${id}?si=x`]) assert.equal(playlistId(s), id);
