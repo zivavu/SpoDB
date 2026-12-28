@@ -2,6 +2,9 @@ import { SpoDB } from './db.mjs';
 import { pasteWriter } from './paste.mjs';
 import { READ, READ_WRITE, fetchPlaylistRows, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
 
+/** Reads the database in any playlist that the account behind `token` can see. */
+export const openWith = (token) => async (id, max) => new SpoDB({ read: async () => fetchPlaylistRows(await token(), id, fetch, max) }).refresh();
+
 /**
  * Signs in and loads the database in a playlist. `open()` reads it afresh, sharing
  * nothing. `openOther()` reads the one in any other playlist this account can see.
@@ -20,6 +23,5 @@ export async function connect(target, { manual = false, readOnly = false, log = 
     });
   }
   const open = () => new SpoDB(store).refresh();
-  const openOther = async (other, max) => new SpoDB({ read: async () => fetchPlaylistRows(await token(), other, fetch, max) }).refresh();
-  return { id, db: await open(), open, openOther };
+  return { id, db: await open(), open, openOther: openWith(token) };
 }

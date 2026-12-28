@@ -73,10 +73,13 @@ export function removePositions(token, id, positions, snapshot, fetchImpl = fetc
 }
 
 /**
- * PKCE sign-in for the given scopes. Returns a function giving a valid access token,
- * refreshed as needed. Tokens stay in memory and are never saved.
+ * Signs in for the given scopes. Returns a function giving a valid access token.
+ * Tokens stay in memory and are never saved.
  */
-export async function signIn(clientId, log, scopes = READ) {
+export const signIn = async (clientId, log, scopes) => session(clientId, await authorize(clientId, log, scopes));
+
+/** PKCE sign-in in the browser. Returns { access, refresh, renewAt }. */
+export async function authorize(clientId, log, scopes = READ) {
   const verifier = randomBytes(64).toString('base64url');
   const state = randomBytes(16).toString('hex');
   const auth = new URL('https://accounts.spotify.com/authorize');
@@ -106,15 +109,33 @@ export async function signIn(clientId, log, scopes = READ) {
     });
   });
 
-  let token = await requestToken({
+  return requestToken({
     grant_type: 'authorization_code', code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier,
   });
+}
+
+/**
+ * A function giving a valid access token, renewed as needed. Spotify can replace the
+ * refresh token at every renewal, and the old one stops working, so `save` gets each
+ * new one and two renewals never run at once.
+ */
+export function session(clientId, token, { save = () => {}, renew = requestToken, now = Date.now } = {}) {
+  let renewing, ended;
   return async () => {
-    if (Date.now() > token.renewAt) {
-      const next = await requestToken({ grant_type: 'refresh_token', refresh_token: token.refresh, client_id: clientId });
-      token = { ...next, refresh: next.refresh ?? token.refresh };
-    }
-    return token.access;
+    if (ended) throw ended;
+    if (now() <= token.renewAt) return token.access;
+    renewing ??= (async () => {
+      try {
+        const next = await renew({ grant_type: 'refresh_token', refresh_token: token.refresh, client_id: clientId });
+        token = { ...next, refresh: next.refresh ?? token.refresh };
+        await save(token);
+        return token.access;
+      } catch (e) {
+        if (e.ended) ended = e;
+        throw e;
+      } finally { renewing = undefined; }
+    })();
+    return renewing;
   };
 }
 
@@ -124,7 +145,12 @@ async function requestToken(params) {
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams(params),
   });
-  if (!res.ok) throw new Error(`Token request failed (${res.status}): ${await res.text()}`);
+  if (!res.ok) {
+    const text = await res.text();
+    throw Object.assign(new Error(`Token request failed (${res.status}): ${text}`), {
+      ended: res.status === 400 && text.includes('invalid_grant'), retryAfter: Number(res.headers.get('retry-after')) || 0,
+    });
+  }
   const t = await res.json();
   return { access: t.access_token, refresh: t.refresh_token, renewAt: Date.now() + (t.expires_in - 60) * 1000 };
 }
