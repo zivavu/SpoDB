@@ -5,4 +5,7 @@ experiment/audio/
 # Playlist backups written before compaction
 backups/
 
+# Apps sent to the hub and not reviewed yet
+hub-queue.jsonl
+
 .env

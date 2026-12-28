@@ -79,7 +79,7 @@ const SLOT = /(<script type="application\/json"[^>]* data-spodb="([^"]+)"[^>]*>)
  * the text files of that folder, so the page and its data need only one read. The page
  * also gets a link to the playlist and the number of songs in it.
  */
-function fillIn(file, site, { playlist = null, songs = null }) {
+export function fillIn(file, site, { playlist = null, songs = null }) {
   if (!file.type.startsWith('text/html')) return file;
   const html = file.bytes().toString();
   const filled = html.replace(SLOT, (_, tag, folder) => {

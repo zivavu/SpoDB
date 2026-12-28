@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { SpoDB } from './db.mjs';
+import { approve, createHub, fileQueue, listApps, packPage, readApp, remember, review } from './hub.mjs';
+import { memoryStore } from './site.mjs';
+import { fetchPlaylist } from './spotify.mjs';
+import { parseLocal } from './uri.mjs';
+
+const HTML = '<!DOCTYPE html><title>Żółw 🐢</title><script>1 < 2</script>';
+const LINK = (id) => `https://open.spotify.com/playlist/${id}?si=abc`;
+
+/** A hub over in-memory playlists. `paste` puts packed songs in one. */
+async function world(options = {}) {
+  const hub = new SpoDB(memoryStore()), playlists = new Map(), sent = [], w = { hub, sent, reads: 0, time: 0 };
+  w.paste = (id, text) => playlists.set(id, text.split('\n').map(parseLocal));
+  w.open = async (id) => {
+    w.reads++;
+    if (w.fail) throw w.fail;
+    if (!playlists.has(id)) throw Object.assign(new Error('no'), { status: 404 });
+    return new SpoDB({ read: async () => playlists.get(id) }).refresh();
+  };
+  const server = createServer(createHub({
+    openHub: async () => hub, openApp: w.open, now: () => w.time,
+    queue: { waiting: () => sent, send: async (app) => sent.push(app) }, ...options,
+  }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  w.get = (path) => fetch(base + path);
+  w.post = (path, body, headers = { origin: base }) => fetch(base + path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers });
+  w.close = () => { server.close(); server.closeAllConnections(); };
+  return w;
+}
+const run = (name, fn, options) => test(name, async () => { const w = await world(options); try { await fn(w); } finally { w.close(); } });
+
+run('a page goes from HTML to songs to an approved app', async (w) => {
+  const packed = await (await w.post('/api/pack', HTML)).json();
+  assert.equal(packed.text.split('\n').length, packed.songs);
+  w.paste('one', packed.text);
+  const reply = await w.post('/api/submit', { link: LINK('one'), name: ' My\n<app> ', by: 'Ala' });
+  assert.deepEqual([reply.status, await reply.json()], [200, { name: 'My <app>', songs: packed.songs }]);
+  assert.equal((await w.get('/raw/one')).status, 404, 'hidden until approved');
+
+  await approve(w.hub, w.sent[0]);
+  w.time += 61_000;
+  assert.deepEqual(await (await w.get('/api/apps')).json(), [{ id: 'one', name: 'My <app>', by: 'Ala', songs: packed.songs }]);
+  const raw = await w.get('/raw/one');
+  assert.equal(await raw.text(), HTML);
+  assert.match(raw.headers.get('content-security-policy'), /^sandbox (?!.*allow-same-origin).*default-src 'none'/);
+  const shown = await (await w.get('/app/one')).text();
+  assert.ok(shown.includes('My &#60;app&#62;') && !shown.includes('<app>'));
+  assert.equal((await w.post('/api/submit', { link: LINK('one'), name: 'Again' })).status, 409);
+});
+
+run('an app that changed after approval is not shown', async (w) => {
+  w.paste('one', (await packPage(HTML)).text);
+  await approve(w.hub, { ...(await readApp('one', w.open)), name: 'A', by: '' });
+  assert.equal((await w.get('/raw/one')).status, 200);
+  w.paste('one', (await packPage(`${HTML}<p>new`)).text);
+  assert.equal((await w.get('/raw/one')).status, 200, 'the approved copy, for a minute');
+  w.time += 61_000;
+  for (const path of ['/raw/one', '/app/one']) assert.equal((await w.get(path)).status, 409);
+});
+
+run('sending explains what is wrong', async (w) => {
+  const packed = await packPage(`<p>${Array.from({ length: 900 }, (_, i) => (i * 7919 % 9973).toString(36)).join(' ')}`);
+  w.paste('half', packed.text.split('\n').slice(1).join('\n'));
+  w.paste('empty', 'spotify:local:a:b:c:1');
+  const send = async (input) => { const r = await w.post('/api/submit', { name: 'A', ...input }); return [r.status, (await r.json()).error]; };
+  for (const [input, status, words] of [
+    [{ link: 'nope' }, 400, /playlist link/], [{ link: LINK('half'), name: ' ' }, 400, /name/], [{ link: LINK('half'), name: 'x'.repeat(61) }, 400, /60/],
+    [{ link: LINK('half') }, 422, /missing/], [{ link: LINK('empty') }, 422, /no app/], [{ link: LINK('gone') }, 404, /public/],
+  ]) {
+    const [got, error] = await send(input);
+    assert.equal(got, status, error);
+    assert.match(error, words);
+  }
+  assert.equal(w.sent.length, 0);
+  assert.equal((await w.post('/api/submit', 'null')).status, 400);
+  for (let i = 0; i < 10; i++) await send({ link: LINK('gone') });
+  const reads = w.reads;
+  assert.equal((await send({ link: LINK('gone') }))[0], 429);
+  assert.equal(w.reads, reads, 'a blocked sender costs no Spotify requests');
+});
+
+run('packing refuses what cannot fit, and other sites cannot use the forms', async (w) => {
+  assert.equal((await w.post('/api/pack', 'just text')).status, 400);
+  const noise = Array.from({ length: 60_000 }, () => Math.random().toString(36).slice(2, 8)).join('');
+  assert.match((await (await w.post('/api/pack', `<p>${noise}`)).json()).error, /limit is 999/);
+  for (const headers of [{ origin: 'https://evil.example' }, { origin: 'null' }]) {
+    for (const path of ['pack', 'submit', 'preview']) assert.equal((await w.post(`/api/${path}`, HTML, headers)).status, 403);
+  }
+  assert.equal((await w.post('/api/preview', HTML, {})).status, 403);
+  const preview = await w.post('/api/preview', `html=${HTML}`);
+  assert.equal(await preview.text(), HTML);
+  assert.match(preview.headers.get('content-security-policy'), /^sandbox /);
+});
+
+run('Spotify trouble shows the last copy, then an error, and is not hammered', async (w) => {
+  w.paste('one', (await packPage(HTML)).text);
+  await approve(w.hub, { ...(await readApp('one', w.open)), name: 'A', by: '' });
+  await approve(w.hub, { id: 'two', version: 'x', songs: 1, name: 'B', by: '' });
+  await w.get('/raw/one');
+  w.fail = Object.assign(new Error('slow down'), { status: 429, retryAfter: 30 });
+  w.time += 61_000;
+  assert.equal((await w.get('/raw/one')).status, 200);
+  const reads = w.reads, error = await w.get('/raw/two');
+  assert.deepEqual([error.status, error.headers.get('retry-after'), w.reads], [503, '30', reads]);
+});
+
+test('visits at the same time share one read', async () => {
+  let reads = 0;
+  const get = remember(async () => { reads++; await new Promise((r) => setTimeout(r, 5)); return reads; });
+  assert.deepEqual(await Promise.all([get('a'), get('a')]), [1, 1]);
+  assert.equal(await get('a', { fresh: true }), 2);
+});
+
+run('a review shows each app and stores only the approved ones', async (w) => {
+  const text = (await packPage(HTML)).text, queue = { settled: [], settle(e) { this.settled.push(e.id); }, waiting: () => w.sent };
+  for (const id of ['yes', 'no', 'later', 'changed', 'gone']) {
+    w.paste(id, text);
+    w.sent.push({ id, name: id, by: '', version: (await readApp(id, w.open)).version, songs: 1 });
+  }
+  w.paste('changed', (await packPage(`${HTML}<p>new`)).text);
+  w.sent[4].id = 'deleted';
+  const replies = ['y', 'n', ''], lines = [];
+  const ask = async () => {
+    const shown = await fetch(lines.at(-1).match(/http:\/\/127\S+/)[0]);
+    assert.equal(await shown.text(), HTML);
+    assert.match(shown.headers.get('content-security-policy'), /^sandbox /);
+    return replies.shift();
+  };
+  await review({ db: w.hub, openOther: w.open, queue, ask, log: (l) => lines.push(l) });
+  assert.deepEqual(listApps(w.hub).map((a) => a.id), ['yes']);
+  assert.deepEqual([queue.settled, replies], [['yes', 'no', 'changed'], []]);
+});
+
+test('the queue keeps the newest undecided version of each app', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hub-'));
+  try {
+    const q = fileQueue(join(dir, 'q')), versions = () => q.waiting().map((a) => a.id + a.version);
+    assert.deepEqual(versions(), []);
+    for (const [id, version] of [['a', 1], ['b', 1], ['a', 2]]) q.send({ id, version });
+    q.settle({ id: 'a', version: 1 });
+    assert.deepEqual(versions(), ['a2', 'b1']);
+    q.settle({ id: 'a', version: 2 });
+    assert.deepEqual(versions(), ['b1']);
+  } finally { rmSync(dir, { recursive: true }); }
+});
+
+test('reading gives up early on a huge playlist', async () => {
+  let pages = 0;
+  const api = async () => { pages++; return { ok: true, json: async () => ({ total: 9000, items: [], next: 'https://api.spotify.com/x' }) }; };
+  await assert.rejects(fetchPlaylist('t', 'x', api, 2000), (e) => e.tooLong);
+  assert.equal(pages, 1);
+});

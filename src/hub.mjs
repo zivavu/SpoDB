@@ -1,0 +1,367 @@
+#!/usr/bin/env node
+// A gallery of one-page apps, each stored in its author's own playlist. The hub's
+// playlist holds only the list: "app:<playlist id>" -> { name, by, version, songs }.
+import { createHash, randomBytes } from 'node:crypto';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createInterface } from 'node:readline/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { brotliCompress } from 'node:zlib';
+import { connect } from './connect.mjs';
+import { SpoDB } from './db.mjs';
+import { FIELD_BYTES, MAX_CHUNKS, encodeWrite } from './log.mjs';
+import { fillIn, loadSite, memoryStore, publish, readFolder } from './site.mjs';
+import { playlistId } from './spotify.mjs';
+import { toUri } from './uri.mjs';
+
+const compress = promisify(brotliCompress);
+const PREFIX = 'app:';
+const PAGE = '/index.html';
+const MAX_HTML = 2 * 1024 * 1024;
+/** One full app plus what is left of older versions. */
+const MAX_ITEMS = 2 * MAX_CHUNKS;
+const MAX_WAITING = 200;
+const KEEP_MS = 60_000;
+
+// Apps are strangers' code. The sandbox gives each one an origin of its own, so it
+// cannot touch the hub or other apps. Nothing loads from outside, so an app cannot
+// pull in code that was not there when it was approved.
+const APP_POLICY = [
+  'sandbox allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox',
+  "default-src 'none'", "script-src 'unsafe-inline' 'unsafe-eval' blob: data:", "style-src 'unsafe-inline' data: blob:",
+  'img-src data: blob:', 'font-src data: blob:', 'media-src data: blob:', 'connect-src data: blob:', 'worker-src data: blob:',
+  "form-action 'none'", "base-uri 'none'", "frame-ancestors 'self'",
+].join('; ');
+
+/** An error whose message is meant for the visitor. */
+const problem = (status, message, extra) => Object.assign(new Error(message), { status, visible: true, ...extra });
+
+// ------------------------------------------------------------------- apps
+
+/** The songs to paste for a page, one URI per line. */
+export async function packPage(html) {
+  if (!/<[a-z!]/i.test(html)) throw problem(400, "That doesn't look like HTML. Paste the whole page, tags included.");
+  const bytes = Buffer.from(html);
+  if (bytes.length > MAX_HTML) throw problem(400, 'That page is over 2 MB. Try making it smaller.');
+  const value = { br: (await compress(bytes)).toString('base64') };
+  const needs = Math.ceil(JSON.stringify(value).length / FIELD_BYTES);
+  if (needs > MAX_CHUNKS) throw problem(400, `That page would take ${needs} songs, and the limit is ${MAX_CHUNKS}. Try making it smaller.`);
+  const { rows } = encodeWrite({ key: `site:${PAGE}`, value, seq: 1 });
+  return { songs: rows.length, text: rows.map(toUri).join('\n') };
+}
+
+/** Changes whenever any file of the site does. */
+export function siteVersion(site) {
+  const hash = createHash('sha256');
+  for (const [path, file] of [...site].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const stored = file.br ?? file.bytes();
+    hash.update(`${JSON.stringify(path)} ${stored.length}\n`).update(stored);
+  }
+  return hash.digest('base64url');
+}
+
+/** Checks the app in a playlist and gets it ready to show. */
+export async function readApp(id, open) {
+  let db;
+  try { db = await open(id, MAX_ITEMS); } catch (e) {
+    if (e.tooLong) throw problem(422, 'That playlist has too many songs. Make a new one with just your app in it.');
+    if (e.status === 403 || e.status === 404) throw problem(404, "Spotify can't find that playlist. Check the link, and make sure the playlist is public.");
+    throw e;
+  }
+  const { rows: songs, brokenWrites } = db.stats();
+  if (!db.has(`site:${PAGE}`)) {
+    if (brokenWrites) throw problem(422, `Some songs are missing. Spotify has ${songs} so far. If you just pasted them, wait a moment and try again. Otherwise clear the playlist and paste the whole list again.`);
+    throw problem(422, "There's no app in that playlist. Paste the songs from step 2 into it first.");
+  }
+  try {
+    const site = loadSite(db);
+    const file = site.get(PAGE);
+    if (file.bytes().length > MAX_HTML) throw new Error('Too big');
+    const page = fillIn(file, site, { playlist: `https://open.spotify.com/playlist/${id}`, songs }).bytes();
+    return { id, songs, version: siteVersion(site), page };
+  } catch { throw problem(422, "The app in that playlist can't be unpacked. Clear the playlist and paste the songs again."); }
+}
+
+export function listApps(db) {
+  return db.scan(PREFIX).map(([key, value]) => ({ ...value, id: key.slice(PREFIX.length), at: db.rows(key)[0].duration }))
+    .sort((a, b) => b.at - a.at).map(({ at, ...app }) => app);
+}
+
+export const approve = (db, { id, name, by, version, songs }) => db.put(PREFIX + id, { name, by, version, songs });
+
+const tidy = (text, max, what) => {
+  const s = String(text ?? '').replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim().toWellFormed();
+  if ([...s].length > max) throw problem(400, `${what} can be up to ${max} characters long.`);
+  return s;
+};
+
+/**
+ * Remembers results for a minute, since every read counts against one Spotify
+ * account. An old result is better than an error while Spotify does not answer.
+ */
+export function remember(load, { keep = KEEP_MS, size = 50, now = Date.now } = {}) {
+  const kept = new Map(), pending = new Map();
+  let blockedUntil = 0;
+  return (key = '', { fresh = false } = {}) => {
+    const old = kept.get(key);
+    if (old && !fresh && now() - old.at < keep) return Promise.resolve(old.value);
+    if (pending.has(key)) return pending.get(key);
+    const run = (async () => {
+      try {
+        if (now() < blockedUntil) throw Object.assign(new Error('Waiting for Spotify'), { retryAfter: Math.ceil((blockedUntil - now()) / 1000) });
+        const value = await load(key);
+        kept.delete(key);
+        kept.set(key, { value, at: now() });
+        if (kept.size > size) kept.delete(kept.keys().next().value);
+        return value;
+      } catch (e) {
+        if (e.visible) { kept.delete(key); throw e; }
+        if (e.retryAfter) blockedUntil = Math.max(blockedUntil, now() + e.retryAfter * 1000);
+        if (old && !fresh) return old.value;
+        throw e;
+      } finally { pending.delete(key); }
+    })();
+    pending.set(key, run);
+    return run;
+  };
+}
+
+// ------------------------------------------------------------------ queue
+
+/** Sent apps wait in a local file. It is only ever added to, so the server and a review can both use it. */
+export function fileQueue(file) {
+  const read = () => { try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+  const add = (entry) => appendFileSync(file, `${JSON.stringify(entry)}\n`);
+  return {
+    send: async (app) => add(app),
+    settle: ({ id, version }) => add({ id, version, settled: true }),
+    /** The newest version of each app that nobody has decided on. */
+    waiting() {
+      const latest = new Map();
+      for (const entry of read()) {
+        if (!entry.settled) latest.set(entry.id, entry);
+        else if (latest.get(entry.id)?.version === entry.version) latest.delete(entry.id);
+      }
+      return [...latest.values()];
+    },
+  };
+}
+
+// ----------------------------------------------------------------- server
+
+const page = (name) => readFileSync(new URL(`../hub/${name}.html`, import.meta.url), 'utf8');
+const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+async function body(req, max) {
+  const parts = [];
+  let size = 0;
+  for await (const part of req) {
+    size += part.length;
+    if (size > max) throw problem(413, 'That page is over 2 MB. Try making it smaller.', { close: true });
+    parts.push(part);
+  }
+  return Buffer.concat(parts).toString();
+}
+
+/**
+ *   openHub()        -> the hub's own database
+ *   openApp(id, max) -> the database in any playlist
+ *   queue            -> { send(app), waiting() }
+ *   onPack(html)     -> called with every page that was packed
+ */
+export function createHub({ openHub, openApp, queue, onPack, keep, log = () => {}, now = Date.now }) {
+  const apps = remember(async () => listApps(await openHub()), { now, keep });
+  const app = remember((id) => readApp(id, openApp), { now, keep });
+  const sent = new Map();
+  let packing = 0;
+
+  /** Ten submissions per address in ten minutes. */
+  const slowDown = (address) => {
+    const recent = (sent.get(address) ?? []).filter((t) => now() - t < 600_000);
+    if (recent.length >= 10) throw problem(429, "You've sent a lot of apps. Try again in ten minutes.");
+    if (sent.size > 10_000) sent.clear();
+    sent.set(address, [...recent, now()]);
+  };
+
+  async function submit(input, address) {
+    const name = tidy(input.name, 60, 'The name'), by = tidy(input.by, 40, 'Your name');
+    if (!name) throw problem(400, 'Give your app a name.');
+    let id;
+    try { id = playlistId(String(input.link ?? '').trim()); } catch { throw problem(400, "That isn't a Spotify playlist link. In Spotify, use Share, then Copy link to playlist."); }
+    slowDown(address);
+    const { version, songs } = await app(id, { fresh: true });
+    if ((await apps()).some((a) => a.id === id && a.version === version)) throw problem(409, 'This app is already on the hub.');
+    const waiting = queue.waiting();
+    if (!waiting.some((w) => w.id === id && w.version === version)) {
+      if (waiting.length >= MAX_WAITING) throw problem(503, 'Too many apps are waiting for approval. Try again another day.');
+      await queue.send({ id, name, by, version, songs });
+      log(`New app to review: ${name} (https://open.spotify.com/playlist/${id})`);
+    }
+    return { name, songs };
+  }
+
+  async function answer(req, res) {
+    const send = (status, type, content, headers = {}) => {
+      const bytes = Buffer.from(content);
+      res.writeHead(status, {
+        'Content-Type': `${type}; charset=utf-8`, 'Content-Length': bytes.length, 'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin', ...headers,
+      });
+      res.end(req.method === 'HEAD' ? undefined : bytes);
+    };
+    const json = (value) => send(200, 'application/json', JSON.stringify(value));
+    const showApp = (content, headers) => send(200, 'text/html', content, { 'Content-Security-Policy': APP_POLICY, ...headers });
+    const show = (status, name, fields = {}) => {
+      const nonce = randomBytes(16).toString('base64');
+      const html = page(name).replace(/\{\{(\w+)\}\}/g, (_, key) => escape(fields[key] ?? '')).replaceAll('<script>', `<script nonce="${nonce}">`);
+      send(status, 'text/html', html, {
+        'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src data:; connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
+      });
+    };
+    /** An app as approved. A changed one needs a new approval first. */
+    const approved = async (id) => {
+      const entry = (await apps()).find((a) => a.id === id);
+      if (!entry) throw problem(404, "There's no app at this address.");
+      const found = await app(id);
+      if (found.version !== entry.version) throw problem(409, 'This app was changed after it was approved, so the hub needs to check it again.');
+      return { ...entry, ...found };
+    };
+
+    const { pathname } = new URL(req.url, 'http://hub');
+    const [, route, id = '', more] = pathname.split('/');
+    const get = req.method === 'GET' || req.method === 'HEAD';
+    try {
+      if (get && pathname === '/') return show(200, 'index');
+      if (get && pathname === '/api/apps') return json((await apps()).map(({ version, ...rest }) => rest));
+      if (get && route === 'app' && more === undefined) {
+        const { name, by, songs } = await approved(id);
+        return show(200, 'app', { id, name, by: by && `by ${by}`, songs });
+      }
+      if (get && route === 'raw' && more === undefined) return showApp((await approved(id)).page);
+      if (req.method === 'POST' && route === 'api') {
+        // Other sites must not use the hub to show or send pages. (A "no-referrer" policy
+        // would hide the origin of the hub's own form too.)
+        if (req.headers.origin && new URL(req.headers.origin === 'null' ? 'null:' : req.headers.origin).host !== req.headers.host) throw problem(403, 'Use the form on the hub.');
+        if (!req.headers.origin && id === 'preview') throw problem(403, 'Use the form on the hub.');
+        if (id === 'pack') {
+          const html = await body(req, MAX_HTML);
+          if (packing >= 3) throw problem(503, 'The hub is busy. Try again in a moment.');
+          packing++;
+          try { const packed = await packPage(html); await onPack?.(html); return json(packed); } finally { packing--; }
+        }
+        // A text/plain form sends "html=" and then the page as it is.
+        if (id === 'preview') return showApp((await body(req, MAX_HTML * 1.1)).replace(/^html=/, ''));
+        if (id === 'submit') {
+          let input;
+          try { input = JSON.parse(await body(req, 10_000)) ?? {}; } catch { throw problem(400, 'The form did not arrive whole. Try again.'); }
+          return json(await submit(input, req.socket.remoteAddress));
+        }
+      }
+      throw problem(404, "There's nothing at this address.");
+    } catch (e) {
+      if (!e.visible) log(`${req.method} ${pathname}: ${e.message}`);
+      const status = e.visible ? e.status : 503;
+      const message = e.visible ? e.message : "Spotify isn't answering right now. Try again in a moment.";
+      if (e.close) res.setHeader('Connection', 'close');
+      if (!e.visible) res.setHeader('Retry-After', String(e.retryAfter || 5));
+      if (route === 'api') return send(status, 'application/json', JSON.stringify({ error: message }));
+      show(status, 'message', { message });
+    }
+  }
+  return (req, res) => void answer(req, res).catch((e) => { log(e.message); res.destroy(); });
+}
+
+function listen(handler, port, log) {
+  const host = process.env.HOST ?? '127.0.0.1';
+  return new Promise((resolve, reject) => {
+    const server = createServer(handler);
+    server.on('error', reject);
+    server.listen(port, host, () => { log(`Listening at http://${host}:${server.address().port}`); resolve(server); });
+  });
+}
+
+// --------------------------------------------------------------------- CLI
+
+const USAGE = `Usage:
+  node src/hub.mjs preview                          try the hub without Spotify
+  node src/hub.mjs serve <hub playlist>             run the hub
+  node src/hub.mjs review <hub playlist>            approve or reject apps people sent (--manual to paste yourself)
+  node src/hub.mjs remove <hub playlist> <playlist> take an app off the hub`;
+
+/** Everything in memory. Whatever you packed last is in every playlist you link to, and is approved at once. */
+export async function previewHub(log = () => {}) {
+  const hub = new SpoDB(memoryStore()), stored = new Map();
+  const example = async (id, name, folder) => {
+    const db = new SpoDB(memoryStore());
+    await publish(db, readFolder(fileURLToPath(new URL(`../${folder}`, import.meta.url))));
+    stored.set(id, db);
+    await approve(hub, { ...(await readApp(id, async () => db)), name, by: '' });
+  };
+  await example('exampleMusic1', 'None of these songs exist', 'chiptune');
+  await example('exampleMosh1', 'OpenMosh Lite', 'openmosh-lite/site');
+  let last = new SpoDB(memoryStore());
+  return createHub({
+    log, keep: 0, openHub: async () => hub,
+    openApp: async (id) => (stored.has(id) ? stored : stored.set(id, last)).get(id),
+    onPack: async (html) => { await publish(last = new SpoDB(memoryStore()), [[PAGE, Buffer.from(html)]]); },
+    queue: { waiting: () => [], send: (app) => approve(hub, app) },
+  });
+}
+
+/** Goes through the waiting apps. `ask` puts a question to the reviewer. */
+export async function review({ db, openOther, queue, ask, log }) {
+  let current;
+  const server = await listen((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': APP_POLICY, 'Cache-Control': 'no-store' });
+    res.end(current);
+  }, 0, () => {});
+  try {
+    for (const entry of queue.waiting()) {
+      let app;
+      try { app = await readApp(entry.id, openOther); } catch (e) {
+        if (!e.visible) throw e;
+        log(`\n${entry.name}: ${e.message}`);
+        continue;
+      }
+      if (app.version !== entry.version) { log(`\n${entry.name} was changed after it was sent. The author has to send it again.`); queue.settle(entry); continue; }
+      current = app.page;
+      log(`\n${entry.name}${entry.by && ` by ${entry.by}`}, ${app.songs} songs${db.has(PREFIX + entry.id) ? ' (a new version of an app on the hub)' : ''}`);
+      log(`  playlist  https://open.spotify.com/playlist/${entry.id}\n  try it    http://127.0.0.1:${server.address().port}`);
+      const reply = (await ask('Approve? (y = yes, n = reject, Enter = decide later) ')).trim().toLowerCase();
+      if (reply === 'y') { await approve(db, { ...entry, songs: app.songs }); queue.settle(entry); log('Approved. It shows on the hub within a minute.'); }
+      if (reply === 'n') { queue.settle(entry); log('Rejected.'); }
+    }
+  } finally { server.close(); server.closeAllConnections(); }
+}
+
+async function main(argv) {
+  const log = console.log;
+  const [command, target, other] = argv.filter((a) => !a.startsWith('--'));
+  const manual = argv.includes('--manual');
+  const port = Number(process.env.PORT ?? 3000);
+  const queue = fileQueue(fileURLToPath(new URL('../hub-queue.jsonl', import.meta.url)));
+  if (command === 'preview') {
+    const hub = await previewHub(log);
+    log('Preview only: nothing touches Spotify, and an app you send is approved at once.');
+    await listen(hub, port, log);
+  } else if (command === 'serve' && target) {
+    const { open, openOther } = await connect(target, { readOnly: true, log });
+    await listen(createHub({ openHub: open, openApp: openOther, queue, log }), port, log);
+  } else if (command === 'review' && target) {
+    if (!queue.waiting().length) return log('Nothing is waiting for review.');
+    const connection = await connect(target, { manual, log });
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    try { await review({ ...connection, queue, log, ask: (q) => terminal.question(q) }); } finally { terminal.close(); }
+  } else if (command === 'remove' && target && other) {
+    const { db } = await connect(target, { manual, log });
+    log(await db.delete(PREFIX + playlistId(other)) ? 'Removed. It disappears from the hub within a minute.' : 'That app is not on the hub.');
+  } else {
+    log(USAGE);
+    process.exitCode = command ? 1 : 0;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch((e) => { console.error(`\n${e.message}`); process.exitCode = 1; });
+}

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpoDB Hub</title>
+<link rel="icon" href="data:,">
+<meta name="description" content="Small web apps stored in Spotify playlists, as songs that don't exist. Add your own.">
+<style>
+  :root { --ground: #2b3fc4; --card: #fbf6fa; --ink: #15173d; --soft: #565a85; --line: #d9d3e4; --mustard: #f4b81c; --coral: #ee5230; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { background: var(--ground); color: var(--ink); font: 1.125rem/1.5 Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", sans-serif; }
+  a { color: var(--ground); text-underline-offset: 0.2em; }
+  :focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; }
+  body { padding: clamp(1rem, 4vw, 3.5rem); }
+  .wrap { max-width: 68rem; margin: auto; }
+  header { color: var(--card); display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 1.5rem 3rem; }
+  h1, h2, .tape b { font-weight: 700; font-stretch: 75%; }
+  h1 { font-size: clamp(3rem, 9vw, 6.5rem); line-height: 0.96; letter-spacing: -0.02em; max-width: 10ch; }
+  header p { grid-column: 1; max-width: 46ch; font-size: 1.25rem; line-height: 1.4; }
+  header a { color: inherit; }
+  .jump { background: var(--mustard); color: var(--ink); padding: 0.7rem 1.4rem; font-weight: 700; text-decoration: none; border-radius: 3px; }
+  .jump:hover { background: var(--card); }
+
+  /* Each app is a tape, seen from its spine. */
+  #shelf { list-style: none; padding: 0; margin: 2.5rem 0 4rem; display: grid; gap: 0.4rem; }
+  .tape { display: grid; grid-template-columns: 7rem minmax(0, 1fr) auto; align-items: center; gap: 0 1.5rem; min-height: 4.75rem; background: var(--card); color: var(--ink); text-decoration: none; border-radius: 3px; overflow: hidden; padding-right: 1.5rem; transition: transform 0.15s; }
+  .tape:hover, .tape:focus-visible { transform: translateX(1rem); }
+  .tape i { align-self: stretch; }
+  .tape b { font-size: 1.875rem; line-height: 1.1; padding: 0.6rem 0; overflow-wrap: anywhere; }
+  .tape b small { font: inherit; font-size: 1.125rem; font-weight: 400; font-stretch: 100%; color: var(--soft); margin-left: 0.4rem; }
+  .tape span { color: var(--soft); font-variant-numeric: tabular-nums; }
+  #shelf p { color: var(--card); }
+
+  .add { background: var(--card); border-radius: 3px; padding: clamp(1.5rem, 5vw, 3.5rem); }
+  h2 { font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1; margin-bottom: 2rem; }
+  .steps { list-style: none; padding: 0; counter-reset: step; }
+  .steps > li { counter-increment: step; display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); padding: 1.75rem 0; border-top: 2px dashed var(--line); }
+  .steps > li::before { content: counter(step); font-size: 2.5rem; font-weight: 700; font-stretch: 75%; line-height: 1; color: var(--coral); }
+  .steps > li > div { display: grid; gap: 0.9rem; justify-items: start; }
+  h3 { font-size: 1.375rem; line-height: 1.3; }
+  .steps p, .steps ul { max-width: 62ch; }
+  .steps ul { padding-left: 1.2em; }
+  .soft { color: var(--soft); }
+  label { font-weight: 700; display: grid; gap: 0.3rem; width: 100%; }
+  label small { font-size: 1rem; font-weight: 400; color: var(--soft); }
+  textarea, input[type="text"], input[type="url"] { font: inherit; font-weight: 400; color: inherit; width: 100%; background: #fff; border: 1px solid var(--soft); border-radius: 3px; padding: 0.6rem 0.75rem; }
+  textarea { font: 0.9375rem/1.45 Consolas, "Cascadia Mono", Menlo, monospace; height: 13rem; resize: vertical; }
+  .row { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem 1.25rem; width: 100%; }
+  .fields .wide { grid-column: 1 / -1; }
+  button { font: inherit; font-weight: 700; color: var(--card); background: var(--ground); border: 2px solid var(--ground); border-radius: 3px; padding: 0.55rem 1.25rem; cursor: pointer; }
+  button:hover:enabled { background: var(--ink); border-color: var(--ink); }
+  button.plain { background: none; color: var(--ground); }
+  button.plain:hover:enabled { background: var(--ground); border-color: var(--ground); color: var(--card); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .said { min-height: 1.5em; font-weight: 700; }
+  .said.bad { color: #b32c0e; }
+  dialog { margin: auto; width: min(72rem, calc(100% - 2rem)); height: min(48rem, calc(100% - 2rem)); padding: 0; border: 0; border-radius: 3px; background: var(--card); }
+  dialog[open] { display: grid; grid-template-rows: auto 1fr; }
+  dialog::backdrop { background: rgb(21 23 61 / 0.75); }
+  dialog form { display: flex; justify-content: space-between; align-items: center; padding: 0.6rem 1rem; }
+  dialog iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+  @media (max-width: 40rem) {
+    header { grid-template-columns: 1fr; justify-items: start; }
+    .tape { grid-template-columns: 2.75rem minmax(0, 1fr); gap: 0 1rem; padding-block: 0.5rem; }
+    .tape i { grid-row: 1 / 3; margin-block: -0.5rem; }
+    .tape b { font-size: 1.5rem; padding: 0; }
+    .tape b small { display: block; margin: 0; }
+    .steps > li { grid-template-columns: 1fr; gap: 0.5rem; }
+    .fields { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Apps made of songs</h1>
+    <p>Every app here is stored in somebody's Spotify playlist, as songs that don't exist. This list is a playlist too.</p>
+    <a class="jump" href="#add">Add your app</a>
+  </header>
+  <main>
+    <ul id="shelf" aria-label="Apps"><li><p>Loading the apps</p></li></ul>
+    <section class="add" id="add">
+      <h2>Add your app</h2>
+      <ol class="steps">
+        <li><div>
+          <h3>Paste your page</h3>
+          <p>It has to be one HTML file with everything inside. Scripts, fonts and images from other sites won't load.</p>
+          <label>HTML <textarea id="html" spellcheck="false" autocomplete="off"></textarea></label>
+          <div class="row">
+            <button id="pack">Turn it into songs</button>
+            <button id="try" class="plain">Try it first</button>
+            <button id="pick" class="plain">Open a file</button>
+            <input id="file" type="file" accept=".html,.htm,text/html" hidden>
+          </div>
+          <p class="said" id="packed" role="status"></p>
+        </div></li>
+        <li><div>
+          <h3>Put the songs in a playlist</h3>
+          <button id="copy" disabled>Copy the songs</button>
+          <p class="said" id="copied" role="status"></p>
+          <ul>
+            <li>Make a new playlist in the Spotify desktop app on your computer.</li>
+            <li>Click inside the empty playlist and press Ctrl+V, or Cmd+V on a Mac.</li>
+            <li>Make the playlist public, then use Share to copy its link.</li>
+          </ul>
+        </div></li>
+        <li><div>
+          <h3>Send the link</h3>
+          <form id="send" class="fields">
+            <label class="wide">Playlist link <input type="url" name="link" required placeholder="https://open.spotify.com/playlist/..."></label>
+            <label>App name <input type="text" name="name" maxlength="60" required></label>
+            <label><span>Your name <small>(optional)</small></span> <input type="text" name="by" maxlength="40"></label>
+            <div class="wide row"><button id="submit">Send for approval</button></div>
+          </form>
+          <p class="said" id="sent" role="status"></p>
+          <p class="soft">Someone looks at every app before it shows up here. If you change the playlist later, the app comes off until the new version is approved.</p>
+        </div></li>
+      </ol>
+    </section>
+  </main>
+</div>
+<dialog id="preview" aria-label="Your page">
+  <form method="dialog"><strong>Your page</strong><button class="plain">Close</button></form>
+  <iframe name="preview" title="Your page" sandbox="allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox"></iframe>
+</dialog>
+<form id="show" method="post" action="/api/preview" target="preview" enctype="text/plain" hidden><textarea name="html"></textarea></form>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text ?? '' }, props);
+  const say = (id, text, bad) => { $(id).textContent = text; $(id).classList.toggle('bad', !!bad); };
+  const count = (n) => `${n} ${n === 1 ? 'song' : 'songs'}`;
+
+  async function call(path, body) {
+    let r;
+    try { r = await fetch(`/api/${path}`, body === undefined ? {} : { method: 'POST', body }); }
+    catch { throw new Error("The hub isn't answering. Check your connection and try again."); }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error ?? 'Something went wrong. Try again.');
+    return data;
+  }
+
+  // The stripes differ from tape to tape, but stay the same for each one.
+  const colors = ['--ink', '--coral', '--mustard', '--soft'];
+  function stripes(id) {
+    let n = [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+    const left = [...colors], picked = [];
+    while (picked.length < 3) { picked.push(left.splice(n % left.length, 1)[0]); n = Math.floor(n / 4); }
+    const side = n % 2 ? '90deg' : '180deg';
+    return `linear-gradient(${side}, var(${picked[0]}) 0 33.4%, var(${picked[1]}) 0 66.7%, var(${picked[2]}) 0)`;
+  }
+  async function shelf() {
+    try {
+      const apps = await call('apps');
+      $('shelf').replaceChildren(...apps.map((app) => {
+        const link = el('a', '', { className: 'tape', href: `/app/${app.id}` }), name = el('b', app.name), art = el('i');
+        art.style.background = stripes(app.id);
+        if (app.by) name.append(el('small', `by ${app.by}`));
+        link.append(art, name, el('span', count(app.songs)));
+        const item = el('li');
+        item.append(link);
+        return item;
+      }));
+      if (!apps.length) $('shelf').append(el('li')), $('shelf').firstChild.append(el('p', 'The shelf is empty. Yours could be the first app on it.'));
+    } catch (e) { $('shelf').replaceChildren(el('li')); $('shelf').firstChild.append(el('p', e.message)); }
+  }
+  shelf();
+
+  let songs = null;
+  $('html').oninput = () => { songs = null; $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; say('packed', ''); say('copied', ''); };
+  $('pick').onclick = () => $('file').click();
+  async function load(file) {
+    if (!file) return;
+    $('html').value = await file.text();
+    $('html').oninput();
+    say('packed', `Opened ${file.name}.`);
+  }
+  $('file').onchange = () => { load($('file').files[0]); $('file').value = ''; };
+  $('html').ondragover = (e) => e.preventDefault();
+  $('html').ondrop = (e) => { if (e.dataTransfer.files[0]) { e.preventDefault(); load(e.dataTransfer.files[0]); } };
+
+  const missing = () => { if ($('html').value.trim()) return false; say('packed', 'Paste your HTML first.', true); $('html').focus(); return true; };
+  $('pack').onclick = async () => {
+    if (missing()) return;
+    const html = $('html').value;
+    $('pack').disabled = true;
+    say('packed', 'Packing');
+    try {
+      const packed = await call('pack', html);
+      if ($('html').value !== html) return say('packed', 'The page changed while it was packing. Try again.', true);
+      songs = packed;
+      say('packed', `Your page is ${count(songs.songs)}.`);
+      $('copy').textContent = `Copy ${count(songs.songs)}`;
+      $('copy').disabled = false;
+    } catch (e) { say('packed', e.message, true); } finally { $('pack').disabled = false; }
+  };
+  $('try').onclick = () => {
+    if (missing()) return;
+    $('show').elements.html.value = $('html').value;
+    $('preview').showModal();
+    $('show').submit();
+  };
+  $('preview').onclose = () => { document.querySelector('iframe').src = 'about:blank'; };
+
+  $('copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(songs.text);
+      say('copied', `Copied ${count(songs.songs)}. Now paste them into Spotify.`);
+    } catch { say('copied', "Your browser didn't allow copying. Allow clipboard access for this page and try again.", true); }
+  };
+
+  $('send').onsubmit = async (e) => {
+    e.preventDefault();
+    $('submit').disabled = true;
+    say('sent', 'Checking your playlist');
+    try {
+      const { name, songs: n } = await call('submit', JSON.stringify(Object.fromEntries(new FormData(e.target))));
+      say('sent', `All ${count(n)} are there. ${name} is waiting for approval.`);
+      e.target.reset();
+      shelf();
+    } catch (err) { say('sent', err.message, true); } finally { $('submit').disabled = false; }
+  };
+</script>
+</body>
+</html>
