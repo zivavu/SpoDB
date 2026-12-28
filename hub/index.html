@@ -70,6 +70,24 @@
   .link { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 0.75rem; width: 100%; }
   .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem 1.25rem; width: 100%; }
   .fields .wide { grid-column: 1 / -1; }
+  .mix { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 1.5rem 2.5rem; width: 100%; margin-top: 0.4rem; }
+  .mix > div { display: grid; gap: 0.9rem; align-content: start; justify-items: start; }
+  #copy { font-size: 1.375rem; padding: 0.7rem 1.6rem; }
+  #copied { min-height: 0; }
+  .steps .how { list-style: none; padding: 0; display: grid; gap: 0.6rem; }
+  kbd { font: inherit; font-size: 1rem; font-weight: 700; padding: 0.05rem 0.5rem; background: #fff; border: 1px solid var(--soft); border-bottom-width: 3px; border-radius: 4px; }
+  /* The songs the page turned into, as they will look in Spotify. */
+  .steps #tracks { list-style: none; max-width: none; padding: 0.6rem 1.25rem; background: var(--ink); color: var(--card); border-radius: 3px; min-height: 17rem; }
+  #tracks li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; gap: 0 0.75rem; height: 3.6rem; font-variant-numeric: tabular-nums; }
+  #tracks li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tracks i { font-style: normal; color: var(--mustard); }
+  #tracks small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 1rem; line-height: 1.2; opacity: 0.7; }
+  #tracks .rest { display: block; height: auto; padding: 0.3rem 0 0.4rem 2.25rem; color: var(--mustard); font-weight: 700; }
+  #tracks .none { display: grid; grid-template-columns: 1fr; place-content: center; text-align: center; height: 15.8rem; }
+  #tracks .none span { white-space: normal; }
+  #tracks.dealt li { animation: deal 0.35s ease-out backwards; }
+  @keyframes deal { from { opacity: 0; transform: translateX(2rem); } }
+  @media (prefers-reduced-motion: reduce) { #tracks.dealt li { animation: none; } }
   button { font: inherit; font-weight: 700; color: var(--card); background: var(--ground); border: 2px solid var(--ground); border-radius: 3px; padding: 0.55rem 1.25rem; cursor: pointer; }
   button:hover:enabled { background: var(--ink); border-color: var(--ink); }
   button.plain { background: none; color: var(--ground); }
@@ -90,6 +108,7 @@
     .tape b { font-size: 1.5rem; padding: 0; }
     .tape b small { display: block; margin: 0; }
     .steps > li { grid-template-columns: 1fr; gap: 0.5rem; }
+    .mix { grid-template-columns: minmax(0, 1fr); }
     .fields, .link { grid-template-columns: 1fr; justify-items: start; }
   }
 </style>
@@ -127,14 +146,19 @@
           <div id="blocked" role="status" hidden><p>These won't load on the hub, so put them inside your page:</p><ul></ul></div>
         </div></li>
         <li><div>
-          <h3>Put the songs in a playlist</h3>
-          <button id="copy" disabled>Copy the songs</button>
-          <p class="said" id="copied" role="status"></p>
-          <ul>
-            <li>Make a new playlist in the Spotify desktop app on your computer.</li>
-            <li>Click inside the empty playlist and press Ctrl+V, or Cmd+V on a Mac.</li>
-            <li>Make the playlist public, then use Share to copy its link.</li>
-          </ul>
+          <h3>Make it a playlist</h3>
+          <div class="mix">
+            <div>
+              <button id="copy" disabled>Copy the songs</button>
+              <p class="said" id="copied" role="status"></p>
+              <ul class="how">
+                <li><strong>Make a new playlist</strong> in the Spotify desktop app.</li>
+                <li><strong>Click inside it</strong> and press <kbd id="ctrl">Ctrl</kbd> <kbd>V</kbd></li>
+                <li><strong>Make it public</strong> and copy its link from Share.</li>
+              </ul>
+            </div>
+            <ol id="tracks" aria-label="Your songs"></ol>
+          </div>
         </div></li>
         <li><div>
           <h3>Send the link</h3>
@@ -225,8 +249,25 @@
   }, () => {});
   shelf();
 
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) $('ctrl').textContent = 'Cmd';
+
   let songs = null;
-  $('html').oninput = () => { songs = null; $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
+  function tracks() {
+    const list = $('tracks'), all = songs ? songs.text.split('\n') : [];
+    list.replaceChildren(...all.slice(0, 4).map((uri, i) => {
+      const [artist, , title, seconds] = uri.split(':').slice(2).map((s) => decodeURIComponent(s.replaceAll('+', ' ')));
+      const item = el('li'), name = el('span', title);
+      name.append(el('small', artist));
+      item.append(el('i', i + 1), name, el('span', `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`));
+      item.style.animationDelay = `${i * 0.08}s`;
+      return item;
+    }));
+    if (all.length > 4) list.append(el('li', `and ${all.length - 4} more just like these`, { className: 'rest' }));
+    if (!all.length) list.append(el('li', '', { className: 'none' })), list.firstChild.append(el('span', 'Your songs will show up here.'));
+    list.classList.toggle('dealt', !!all.length);
+  }
+  tracks();
+  $('html').oninput = () => { songs = null; tracks(); $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
   $('pick').onclick = () => $('file').click();
   async function load(file) {
     if (!file) return;
@@ -267,6 +308,7 @@
       const packed = await call('pack', html);
       if ($('html').value !== html) return say('packed', 'The page changed while it was packing. Try again.', true);
       songs = packed;
+      tracks();
       say('packed', `Your page is ${count(songs.songs)}.`);
       $('blocked').hidden = !songs.blocked.length;
       $('blocked').lastChild.replaceChildren(...songs.blocked.map((address) => el('li', address)));
@@ -285,7 +327,7 @@
   $('copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(songs.text);
-      say('copied', `Copied ${count(songs.songs)}. Now paste them into Spotify.`);
+      say('copied', `Copied ${count(songs.songs)}. Now over to Spotify.`);
     } catch { say('copied', "Your browser didn't allow copying. Allow clipboard access for this page and try again.", true); }
   };
 
