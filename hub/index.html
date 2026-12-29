@@ -80,6 +80,7 @@
   .mix > div { display: grid; gap: 0.9rem; align-content: start; justify-items: start; }
   #copy { font-size: 1.375rem; padding: 0.7rem 1.6rem; }
   #copied { min-height: 0; }
+  #parts { display: grid; gap: 0.75rem; }
   .steps .how { list-style: none; padding: 0; display: grid; gap: 0.6rem; }
   kbd { font: inherit; font-size: 1rem; font-weight: 700; padding: 0.05rem 0.5rem; background: #fff; border: 1px solid var(--soft); border-bottom-width: 3px; border-radius: 4px; }
   /* The songs the page turned into, as they will look in Spotify. */
@@ -166,6 +167,10 @@
           <div class="mix">
             <div>
               <button id="copy" disabled>Copy the songs</button>
+              <div id="parts" hidden>
+                <p>Spotify can't take this many at once. Copy a part, paste it, then do the next one.</p>
+                <div class="row"></div>
+              </div>
               <p class="said" id="copied" role="status"></p>
               <ul class="how">
                 <li><strong>Make a new playlist</strong> in the Spotify desktop app.</li>
@@ -283,7 +288,7 @@
     list.classList.toggle('dealt', !!all.length);
   }
   tracks();
-  const reset = () => { songs = null; tracks(); $('copy').disabled = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
+  const reset = () => { songs = null; tracks(); $('copy').disabled = true; $('copy').hidden = false; $('parts').hidden = true; $('copy').textContent = 'Copy the songs'; $('blocked').hidden = true; say('packed', ''); say('copied', ''); };
   $('html').oninput = () => { setPicture(null); reset(); };
   $('pick').onclick = () => $('file').click();
 
@@ -400,6 +405,7 @@
       $('blocked').lastChild.replaceChildren(...songs.blocked.map((address) => el('li', address)));
       $('copy').textContent = `Copy ${count(songs.songs)}`;
       $('copy').disabled = false;
+      offer(intoParts(songs.text));
     } catch (e) { say('packed', e.message, true); } finally { $('pack').disabled = false; }
   };
   $('try').onclick = () => {
@@ -410,12 +416,41 @@
   };
   $('preview').onclose = () => { document.querySelector('iframe').src = 'about:blank'; };
 
-  $('copy').onclick = async () => {
+  async function copy(text, said) {
     try {
-      await navigator.clipboard.writeText(songs.text);
-      say('copied', `Copied ${count(songs.songs)}. Now over to Spotify.`);
+      await navigator.clipboard.writeText(text);
+      say('copied', said);
+      return true;
     } catch { say('copied', "Your browser didn't allow copying. Allow clipboard access for this page and try again.", true); }
-  };
+  }
+  $('copy').onclick = () => copy(songs.text, `Copied ${count(songs.songs)}. Now over to Spotify.`);
+
+  // Spotify never adds a paste over about 120 KB, and doesn't say so.
+  function intoParts(text) {
+    const parts = [[]];
+    let size = 0;
+    for (const uri of text.split('\n')) {
+      if (size + uri.length + 1 > 100_000) { parts.push([]); size = 0; }
+      parts.at(-1).push(uri);
+      size += uri.length + 1;
+    }
+    return parts;
+  }
+  function offer(parts) {
+    $('copy').hidden = parts.length > 1;
+    $('parts').hidden = parts.length === 1;
+    $('parts').lastElementChild.replaceChildren(...parts.map((part, i) => {
+      const button = el('button', `Copy part ${i + 1}`);
+      button.onclick = async () => {
+        const next = i + 1 < parts.length ? `Paste them, then copy part ${i + 2}.` : 'Paste them and all the parts are in.';
+        if (await copy(part.join('\n'), `Copied part ${i + 1} of ${parts.length}, ${count(part.length)}. ${next}`)) {
+          button.textContent = `Part ${i + 1} copied`;
+          button.className = 'plain';
+        }
+      };
+      return button;
+    }));
+  }
 
   $('send').onsubmit = async (e) => {
     e.preventDefault();

@@ -126,7 +126,7 @@ export async function readApp(id, open) {
   const { rows: songs, brokenWrites } = db.stats();
   const path = db.has(`site:${PAGE}`) ? PAGE : newestPicture(db);
   if (!path) {
-    if (brokenWrites) throw problem(422, `Some songs are missing. Spotify has ${songs} so far. If you just pasted them, wait a moment and try again. Otherwise clear the playlist and paste the whole list again.`);
+    if (brokenWrites) throw problem(422, `Some songs are missing. Spotify has ${songs} so far. If you just pasted them, wait a moment and try again. Otherwise paste the missing ones again, and if Spotify asks about duplicates, choose "Add new ones".`);
     throw problem(422, "There's no page or picture in that playlist. Paste the songs from step 2 into it first.");
   }
   try {

@@ -99,7 +99,7 @@ A gallery of apps, each stored in its author's own playlist. Try it without Spot
 node src/hub.mjs preview
 ```
 
-You don't need a Client ID to add an app. Paste some HTML or a link to a website, and the hub turns it into songs. Copy them, paste them into a new public playlist, send the hub the link. Done, you're hosted on Spotify.
+You don't need a Client ID to add an app. Paste some HTML or a link to a website, and the hub turns it into songs. Copy them, paste them into a new public playlist, send the hub the link. Done, you're hosted on Spotify. Big apps come in a few parts, and you paste them one after another.
 
 What fits:
 
