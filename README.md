@@ -240,6 +240,7 @@ To undo it, run `restore backups/<file>` in the shell. It only adds what's missi
 ## Limits
 
 - Spotify cuts every field at 200 bytes without telling you. That's the limit for a key. Longer values get split, up to 5,000 songs (about 1 MB). The biggest one tried on real Spotify took 282.
+- Spotify ignores a paste that's too big, and doesn't tell you. 120 KB still works and 142 KB doesn't, which is somewhere above 400 full songs. SpoDB splits bigger ones into parts by itself.
 - Every read and every write loads the whole playlist, 100 songs per request.
 - If two people write the same key at once, the later song wins.
 - Nothing is encrypted. If someone can open the playlist, they can read your data.

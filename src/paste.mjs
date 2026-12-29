@@ -47,7 +47,8 @@ export function pasteWriter({
     return false;
   };
 
-  return async (rows, landed) => {
+  return async (rows, landed, { part = 1, parts = 1 } = {}) => {
+    if (parts > 1) log(`Pasting part ${part} of ${parts}`);
     clip.write(rows.map((r) => (typeof r === 'string' ? r : toUri(r))).join('\n'));
     if (!manual) {
       const outcome = paste(id);

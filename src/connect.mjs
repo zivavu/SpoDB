@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { SpoDB } from './db.mjs';
 import { pasteWriter } from './paste.mjs';
-import { READ, READ_WRITE, fetchPlaylistRows, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
+import { READ, READ_WRITE, countItems, fetchPlaylistRows, fetchVersion, playlistId, removePositions, signIn } from './spotify.mjs';
 
 /** Settings can be in a file called .env next to the README. */
 export function loadEnv() {
@@ -25,6 +25,7 @@ export async function connect(target, { manual = false, readOnly = false, log = 
   if (!readOnly) {
     Object.assign(store, {
       append: pasteWriter({ id, manual, log }),
+      count: async () => countItems(await token(), id),
       load: async () => fetchVersion(await token(), id),
       removeAt: async (positions, snapshot) => removePositions(await token(), id, positions, snapshot),
     });

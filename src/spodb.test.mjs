@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SpoDB } from './db.mjs';
+import { SpoDB, intoPastes } from './db.mjs';
 import { FIELD_BYTES, chunk, encodeWrite, replay } from './log.mjs';
 import { autoPaste, pasteWriter } from './paste.mjs';
 import { execute } from './shell.mjs';
@@ -152,7 +152,7 @@ test('auto-paste sends nothing when the app is not there', { skip: process.platf
   assert.throws(() => autoPaste("x'; bad"), /Unexpected/);
 });
 
-test('writeMany groups writes into pastes of at most 1,000 rows', async () => {
+test('writeMany puts as many writes in a paste as Spotify takes', async () => {
   const list = fakePlaylist();
   const append = list.append, pastes = [];
   list.append = (rows, landed) => { pastes.push(rows.length); return append(rows, landed); };
@@ -160,8 +160,30 @@ test('writeMany groups writes into pastes of at most 1,000 rows', async () => {
   await db.put('old', 1);
   const big = 'x'.repeat(599 * 200);
   await db.writeMany([{ key: 'a', value: 1 }, { key: 'b', value: big }, { key: 'c', value: big }, { key: 'old' }]);
-  assert.deepEqual(pastes, [1, 601, 601]);
+  assert.equal(pastes.reduce((a, b) => a + b), 1 + 1 + 600 + 600 + 1);
+  assert.ok(pastes.length > 4 && pastes.length < 9, `${pastes}`);
   assert.deepEqual([db.get('a'), db.get('b') === big, db.get('c') === big, db.has('old')], [1, true, true, false]);
+  const before = pastes.length;
   await db.writeMany([]);
-  assert.equal(pastes.length, 3);
+  assert.equal(pastes.length, before);
+});
+
+test('big writes are pasted in parts, and stop at the first one that is lost', async () => {
+  const small = ['a'.repeat(39), 'b'.repeat(39)], big = Array.from({ length: 5 }, () => 'c'.repeat(39));
+  assert.deepEqual(intoPastes([small, small, big], 100).map((p) => p.length), [2, 2, 2, 2, 1]);
+  assert.deepEqual(intoPastes([], 100), []);
+
+  // Like Spotify, this drops what is too big without a word.
+  const list = fakePlaylist(), logs = [];
+  let clip = '', lose = 0, pastes = 0, reads = 0, counts = 0;
+  const paste = () => { if (clip.length <= 125_000 && ++pastes !== lose) list.rows.push(...parseRows(clip)); return 'sent'; };
+  const append = pasteWriter({ id: 'pl', log: (m) => logs.push(m), interval: 1, autoTimeout: 1, manualTimeout: 1, clip: { write: (t) => { clip = t; } }, paste });
+  const db = new SpoDB({ append, read: async () => { reads++; return [...list.rows]; }, count: async () => { counts++; return list.rows.length; } });
+  const value = 'abc%'.repeat(50_000);
+  await db.put('k', value);
+  assert.equal(db.get('k'), value);
+  assert.ok(pastes >= 3, `${pastes} pastes`);
+  assert.deepEqual(logs, Array.from({ length: pastes }, (_, i) => `Pasting part ${i + 1} of ${pastes}`));
+  assert.equal(reads, 2, 'the whole playlist is only read before and after');
+  assert.equal(counts, 2 * (pastes - 1));
 });

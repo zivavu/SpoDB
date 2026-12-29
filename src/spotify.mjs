@@ -65,6 +65,9 @@ export async function fetchPlaylist(token, id, fetchImpl = fetch, max = Infinity
   return { uris, rows };
 }
 
+/** How many items a playlist has, without reading them. */
+export const countItems = async (token, id, fetchImpl = fetch) => (await request(token, `${API}/v1/playlists/${id}/items?limit=1`, fetchImpl)).total;
+
 export const fetchPlaylistRows = async (...args) => (await fetchPlaylist(...args)).rows;
 
 /** The playlist together with the version it was read at. */

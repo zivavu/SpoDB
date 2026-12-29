@@ -1,14 +1,33 @@
 import { compact } from './compact.mjs';
 import { encodeWrite, replay } from './log.mjs';
-import { canonicalUri } from './uri.mjs';
+import { canonicalUri, toUri } from './uri.mjs';
 
-// The largest paste seen to work on Spotify was 1,500 rows.
-const PASTE_ROWS = 1000;
+/** Spotify never adds a paste that is too big: 120 KB still worked and 142 KB didn't, however many songs it was. */
+const PASTE_BYTES = 100_000;
+
+/** Splits groups of rows or URIs into pastes. A group is only cut if it can't fit in one. */
+export function intoPastes(groups, most = PASTE_BYTES) {
+  const pastes = [];
+  let size = Infinity;
+  const add = (items, bytes) => {
+    if (size + bytes > most) { pastes.push([]); size = 0; }
+    pastes.at(-1).push(...items);
+    size += bytes;
+  };
+  for (const group of groups) {
+    const sizes = group.map((item) => (typeof item === 'string' ? item : toUri(item)).length + 1);
+    const all = sizes.reduce((a, b) => a + b, 0);
+    if (all <= most) add(group, all);
+    else group.forEach((item, i) => add([item], sizes[i]));
+  }
+  return pastes;
+}
 
 /**
  * Key-value store over an append-only list of rows.
  *   read()                   -> all rows, in order
- *   append(rows, landed)     -> adds rows or URIs; resolves true once `landed()` does
+ *   append(rows, landed, of) -> adds rows or URIs; resolves true once `landed()` does. `of` is { part, parts }
+ *   count()                  -> how many items there are, if that is quicker than read()
  *   load(), removeAt()       -> only for compact() and restore(); see compact.mjs
  */
 export class SpoDB {
@@ -69,7 +88,7 @@ export class SpoDB {
         return wanted.filter((uri) => !present.has(uri));
       };
       const add = await missing();
-      if (add.length && !(await this.#store.append(add, async () => (await missing()).length === 0))) {
+      if (!(await this.#paste([add], async () => (await missing()).length === 0))) {
         throw new Error('Not every row was confirmed by Spotify. Run restore again to add the rest.');
       }
       await this.refresh();
@@ -85,19 +104,23 @@ export class SpoDB {
     return this.#exclusive(async () => {
       await this.refresh();
       const writes = entries.map((entry, i) => ({ key: entry.key, ...encodeWrite({ ...entry, seq: this.#state.maxSeq + 1 + i }) }));
-      while (writes.length) {
-        const batch = [];
-        let size = 0;
-        while (writes.length && (!batch.length || size + writes[0].rows.length <= PASTE_ROWS)) {
-          size += writes[0].rows.length;
-          batch.push(writes.shift());
-        }
-        const landed = async () => (await this.refresh(), batch.every((w) => this.#state.complete.has(w.id)));
-        if (!(await this.#store.append(batch.flatMap((w) => w.rows), landed))) {
-          throw new Error(`The write to ${batch.map((w) => `"${w.key}"`).join(', ')} was not confirmed by Spotify. It may still arrive; check with refresh.`);
-        }
+      const landed = async () => (await this.refresh(), writes.every((w) => this.#state.complete.has(w.id)));
+      if (!(await this.#paste(writes.map((w) => w.rows), landed))) {
+        throw new Error(`The write to ${writes.map((w) => `"${w.key}"`).join(', ')} was not confirmed by Spotify. It may still arrive; check with refresh.`);
       }
     });
+  }
+
+  /** Resolves true once everything is there. All but the last paste are only counted, which takes one request instead of the whole playlist. */
+  async #paste(groups, landed) {
+    const pastes = intoPastes(groups.filter((g) => g.length));
+    const count = async () => (this.#store.count ? this.#store.count() : (await this.#store.read()).length);
+    for (const [i, items] of pastes.entries()) {
+      const last = i === pastes.length - 1, before = last ? 0 : await count();
+      const arrived = last ? landed : async () => (await count()) - before >= items.length;
+      if (!(await this.#store.append(items, arrived, { part: i + 1, parts: pastes.length }))) return false;
+    }
+    return true;
   }
 
   /** One at a time: writes share a clipboard, and each needs the next number. */
