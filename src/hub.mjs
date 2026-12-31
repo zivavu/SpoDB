@@ -307,7 +307,7 @@ export function createHub({ openHub, openList = openHub, openApp, playlists = ()
 
   async function submit(input, address) {
     const name = tidy(input.name, 60, 'The name'), by = tidy(input.by, 40, 'The creator name');
-    if (!name) throw problem(400, 'Give your app a name.');
+    if (!name) throw problem(400, 'Give it a name.');
     let id;
     try { id = playlistId(String(input.link ?? '').trim()); } catch { throw problem(400, "That isn't a Spotify playlist link. In Spotify, use Share, then Copy link to playlist."); }
     slowDown(sent, address, 10, "You've sent a lot of apps. Try again in ten minutes.");
