@@ -6,6 +6,8 @@ Spotify lets you put local files in a playlist, but it only remembers their name
 
 It also hosts websites. <https://spodb-hub.fly.dev> is a whole gallery of apps stored in people's playlists, and yes, its front page is a playlist too. A full one (10,000 songs) holds about 1.5 MB, so Spotify is now a floppy disk.
 
+There's a video about it too: [I use Spotify to host websites](https://www.youtube.com/watch?v=VfhTuzxmZ3Q).
+
 ## Run it
 
 You need Windows, Node 22, the Spotify desktop app and a Client ID:
